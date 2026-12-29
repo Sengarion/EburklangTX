@@ -360,31 +360,22 @@ public:
 class RedResidualFilter
 {
     std::array<RedHighPassSection, 2> sections;
-    // The protected path uses the post-Zener subsonic guard as its only
-    // output high-pass. Keep the old group delay for alignment with Blue.
-    std::vector<double> alignment;
-    size_t head = 0;
+    // The wide output has the post-Zener subsonic guard as its only high-pass and passes straight through.
+    bool wideOutput = false;
 public:
     static int delay (double rate) noexcept { return 2 * RedHighPassSection::delay (rate); }
     void prepare (double rate, int factor, bool wide = false)
     {
-        alignment.assign (wide ? size_t (delay (rate) * factor) : 0, 0.0);
-        head = 0;
+        wideOutput = wide;
         if (!wide) for (auto& section : sections) section.prepare (rate, factor);
     }
     void reset() noexcept
     {
-        head = 0;
-        std::fill (alignment.begin(), alignment.end(), 0.0);
         for (auto& section : sections) section.reset();
     }
     double process (double x) noexcept
     {
-        if (alignment.empty()) return sections[1].process (sections[0].process (x));
-        const double delayed = alignment[head];
-        alignment[head] = x;
-        if (++head == alignment.size()) head = 0;
-        return delayed;
+        return wideOutput ? x : sections[1].process (sections[0].process (x));
     }
 };
 

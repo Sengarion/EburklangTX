@@ -12,12 +12,12 @@ inline int feedbackStress (double strength = 0.0, bool dynamic = false)
     constexpr int factors[] {2, 0, 1, 2};
     constexpr int modes[] {3, 1, 2, 0, 3, 2, 1, 3};
     constexpr int maxBlock = 511;
-    struct Test { int rate, latency; };
-    for (const auto test : {Test{44100, 363}, Test{48000, 389}, Test{96000, 708}, Test{192000, 1342}})
+    struct Test { int rate, latency, dynamicLatency; };
+    for (const auto test : {Test{44100, 363, 3355}, Test{48000, 389, 3653}, Test{96000, 708, 7236}, Test{192000, 1342, 14398}})
     for (int channels : {1, 2})
     {
         const int rate = test.rate;
-        const int latency = test.latency + (dynamic ? 70 * (rate / 1000) : 0);
+        const int latency = dynamic ? test.dynamicLatency : test.latency;
         lustre::CashmereEngine engine;
         engine.broaderRed = dynamic;
         engine.protectSub = dynamic;

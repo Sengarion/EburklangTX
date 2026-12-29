@@ -130,10 +130,30 @@ private:
     juce::AudioBuffer<float> dryBuf;   // path p, channel c at p * 2 + c
     juce::SmoothedValue<float> dryVol, wetVol;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Multiplicative> inGain, outGain;
+    // The engine delays the sound by its latency. Whatever has to match a level from before it waits
+    // here for as long: Auto Gain's counter-move, the inverse calibration, and Match's input power.
+    template <typename T> struct Wait
+    {
+        std::vector<T> data;
+        size_t pos = 0;
+        void fill (T v) { std::fill (data.begin(), data.end(), v); pos = 0; }
+        T process (T v) noexcept
+        {
+            if (data.empty()) return v;
+            std::swap (v, data[pos]);
+            if (++pos == data.size()) pos = 0;
+            return v;
+        }
+    };
+    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Multiplicative> linkGain;   // Auto Gain's share of the Output Trim
+    Wait<float> linkWait, calWait;
+    Wait<double> powerWait;
+    float linkDb = 0.0f;   // the rest of the Output Trim is the user's own and acts at once
     // The audio thread consumes one complete trim event. The timer only mirrors Output to the host.
     struct Trims { float input, output; };
     static_assert (std::atomic<Trims>::is_always_lock_free);
     std::atomic<Trims> trims { Trims{} };
+    Trims seenTrims {};   // audio thread: the pair of the previous block
     std::atomic<bool> restoring { false };
     juce::CriticalSection stateLock; // state calls only, never the DSP or parameter callbacks
     bool following = false; // message thread only
@@ -154,7 +174,7 @@ private:
     std::atomic<float>* pCal {};
     std::atomic<float>* pDepth {};
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Multiplicative> calGain;
-    std::vector<float> calRamp;   // this block's calibration gains, per sample (preparedBlock)
+    std::vector<float> calRamp;   // the calibration gains that belong to the engine's output, per sample (preparedBlock)
 
     // Loudness Match: K-weighted (BS.1770) power of the input (before the trim) and of the mixed
     // output (before the output trim), each averaged over about 3 s; the output is scaled by the

@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "")
 set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "Universal binary")
-set(LUSTRE_VERSION 3.3.0)
+set(LUSTRE_VERSION 3.3.1)
 # Red comes in earlier on the knob (Source/Voicings.h, redTravel). Off = the later curve of 3.0.1.
 option(LUSTRE_EARLY_RED "Earlier Red knob curve" ON)
 if(NOT LUSTRE_EARLY_RED)
@@ -133,6 +133,16 @@ if(LUSTRE_BUILD_TOOLS)
         target_compile_definitions(LustrePanel PRIVATE LUSTRE_UI_ASSETS=1)
     endif()
 
+    juce_add_console_app(LustreLevelTest PRODUCT_NAME "LustreLevelTest")
+    target_sources(LustreLevelTest PRIVATE Tools/LevelTest.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp Source/HarmonicsDrawer.cpp)
+    target_compile_definitions(LustreLevelTest PRIVATE LUSTRE_PRODUCTION_IDENTITY=$<BOOL:${LUSTRE_PRODUCTION_IDENTITY}> LUSTRE_FEEDBACK_MODE=${feedback_index}
+        JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JucePlugin_Name="${LUSTRE_NAME}" LUSTRE_SNAPSHOT=1 JUCE_MODAL_LOOPS_PERMITTED=1)
+    target_link_libraries(LustreLevelTest PRIVATE juce::juce_audio_utils juce::juce_dsp PUBLIC juce::juce_recommended_config_flags)
+    if(LUSTRE_UI_IMAGES)
+        target_link_libraries(LustreLevelTest PRIVATE LustreUiAssets)
+        target_compile_definitions(LustreLevelTest PRIVATE LUSTRE_UI_ASSETS=1)
+    endif()
+
     juce_add_console_app(LustreHostTest PRODUCT_NAME "LustreHostTest")
     target_sources(LustreHostTest PRIVATE Tools/HostTest.cpp)
     target_compile_definitions(LustreHostTest PRIVATE LUSTRE_FEEDBACK_MODE=${feedback_index} LUSTRE_PLUGIN_ID="${LUSTRE_ID}" JUCE_MODAL_LOOPS_PERMITTED=1 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_PLUGINHOST_VST3=1)
@@ -150,6 +160,7 @@ if(LUSTRE_BUILD_TOOLS)
         add_test(NAME host.vst3 COMMAND LustreHostTest vst3 "$<GENEX_EVAL:$<TARGET_PROPERTY:LustreTX_VST3,JUCE_PLUGIN_ARTEFACT_FILE>>")
     endif()
     add_test(NAME host.clap COMMAND LustreHostTest clap "$<TARGET_FILE:LustreTX_CLAP>")
+    add_test(NAME levels.timing COMMAND LustreLevelTest)
 endif()
 
 if(LUSTRE_BUILD_TOOLS)

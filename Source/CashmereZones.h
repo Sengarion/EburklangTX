@@ -143,7 +143,8 @@ public:
     void prepare (double rate, int maxBlock, int channels, int index)
     {
         m = ColourInput::radius (rate);
-        extra = RedResidualFilter::delay (rate);
+        const bool wideRed = protectSub || broaderRed;
+        extra = wideRed ? 0 : RedResidualFilter::delay (rate);
         history.setSize (channels, maxBlock + 2*m + extra + 8);
         filtered.setSize (channels, maxBlock);
         output.limit20k = limit20k;
@@ -161,7 +162,7 @@ public:
             c.input.design (rate, i == 0, smoothRed, broaderRed);
             c.stage.residualOnly = true;
             c.stage.filterRed = i == 0;
-            c.stage.wideRedOutput = (protectSub || broaderRed) && i == 0;
+            c.stage.wideRedOutput = wideRed && i == 0;
             // The Red knee is steeper. Limit its drive spread to ±1.2%
             // so hard-driven upper mids remain centred.
             c.stage.driveSpread = i == 0 ? 0.6 : 1.0;
@@ -262,8 +263,8 @@ public:
             auto* h = history.getWritePointer (j);
             auto* x = block.getChannelPointer ((size_t) j);
             std::copy_n (x, n, h + 2*m + extra);
-            // Clean and Blue read the older window. Red reads the latest
-            // window and acquires the same delay in its residual filter.
+            // Red's residual filter delays by "extra" (0 with the wide output): Red then reads
+            // the latest window, clean and Blue the older one.
             std::copy_n (h + m, n, x);
         }
         // Every input sees the same upsampling filters. Sum only the nonlinear

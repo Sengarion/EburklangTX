@@ -19,7 +19,7 @@ static int fails = 0;
 struct LatencyCase { int rate, normal; };
 static constexpr LatencyCase latencyCases[] {
 #if LUSTRE_FEEDBACK_MODE == 4
-    { 44100, 3443 }, { 48000, 3749 }, { 96000, 7428 }, { 192000, 14782 }
+    { 44100, 3355 }, { 48000, 3653 }, { 96000, 7236 }, { 192000, 14398 }
 #else
     { 44100, 363 }, { 48000, 389 }, { 96000, 708 }, { 192000, 1342 }
 #endif

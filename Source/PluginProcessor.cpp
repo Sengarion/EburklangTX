@@ -169,11 +169,14 @@ void LustreAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock
     bypassBuf.setSize (2, preparedBlock, false, false, true);
     bypassAmount.reset (sampleRate, 0.02);   // 20 ms fade in and out of bypass
     for (auto* v : { &dryVol, &wetVol }) v->reset (sampleRate, 0.05);
-    for (auto* gain : { &inGain, &outGain, &calGain }) gain->reset (sampleRate, 0.03);
+    for (auto* gain : { &inGain, &outGain, &linkGain, &calGain }) gain->reset (sampleRate, 0.03);
     calRamp.assign ((size_t) preparedBlock, 1.0f);
     monoAmount.reset (sampleRate, 0.02);
-    initialiseRamps();
     const int delay = juce::roundToInt (engine.getLatency());
+    linkWait.data.resize ((size_t) delay);
+    calWait.data.resize ((size_t) delay);
+    powerWait.data.resize ((size_t) delay);
+    initialiseRamps();
     bypassDelay.setDelay ((float) delay);
     setLatencySamples (delay);
 }
@@ -193,7 +196,12 @@ void LustreAudioProcessor::initialiseRamps()
     dryVol.setCurrentAndTargetValue (2.0f * juce::jmin (0.5f, 1.0f - mix));
     wetVol.setCurrentAndTargetValue (2.0f * juce::jmin (0.5f, mix));
     calGain.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (calibrationDriveDb()));
-    const auto levels = trims.load();
+    calWait.fill (calGain.getCurrentValue());
+    powerWait.fill (0.0);
+    linkWait.fill (1.0f);
+    linkGain.setCurrentAndTargetValue (1.0f);
+    linkDb = 0.0f;
+    const auto levels = seenTrims = trims.load();
     inGain.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (levels.input));
     outGain.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (levels.output));
     monoAmount.setCurrentAndTargetValue (pMono->load() > 0.5f ? 1.0f : 0.0f);
@@ -302,9 +310,17 @@ void LustreAudioProcessor::processActive (juce::AudioBuffer<float>& buffer)
     const bool analyse = analysisOpen.load (std::memory_order_relaxed);
     engine.setAnalysis (analyse);
 
+    // Auto Gain: the part of an Output move that answers an Input move waits until that input comes out
     const auto levels = trims.load();
+    if (pAuto->load() > 0.5f)
+    {
+        const float answer = seenTrims.input - levels.input;
+        linkDb += juce::jlimit (juce::jmin (0.0f, answer), juce::jmax (0.0f, answer), levels.output - seenTrims.output);
+    }
+    seenTrims = levels;
     inGain.setTargetValue (juce::Decibels::decibelsToGain (levels.input));
-    outGain.setTargetValue (juce::Decibels::decibelsToGain (levels.output));
+    linkGain.setTargetValue (juce::Decibels::decibelsToGain (linkDb));
+    outGain.setTargetValue (juce::Decibels::decibelsToGain (levels.output - linkDb));
     const float mix = juce::jlimit (0.0f, 1.0f, pMix->load() / 100.0f);
     dryVol.setTargetValue (2.0f * juce::jmin (0.5f, 1.0f - mix));
     wetVol.setTargetValue (2.0f * juce::jmin (0.5f, mix));
@@ -327,12 +343,18 @@ void LustreAudioProcessor::processActive (juce::AudioBuffer<float>& buffer)
 
     juce::dsp::AudioBlock<float> block (buffer.getArrayOfWritePointers(), (size_t) numCh, (size_t) n);
 
-    // Loudness Match, input side: K-weighted power of what comes in (before the trim)
+    // Loudness Match, input side: K-weighted power of what comes in (before the trim), delayed like the
+    // sound. Otherwise a loud start counts before it is heard and comes out up to 12 dB too loud.
     double pIn = 0.0;
-    for (int c = 0; c < numCh; ++c)
+    for (int i = 0; i < n; ++i)
     {
-        const float* x = buffer.getReadPointer (c);
-        for (int i = 0; i < n; ++i) { const double v = kIn[(size_t) c].process (x[i]); pIn += v * v; }
+        double power = 0.0;
+        for (int c = 0; c < numCh; ++c)
+        {
+            const double v = kIn[(size_t) c].process (buffer.getReadPointer (c)[i]);
+            power += v * v;
+        }
+        pIn += powerWait.process (power);
     }
 
     // Input trim (+ input LED metering after the trim)
@@ -358,27 +380,23 @@ void LustreAudioProcessor::processActive (juce::AudioBuffer<float>& buffer)
         if (pk > inPeakMax.load (std::memory_order_relaxed)) inPeakMax.store (pk, std::memory_order_relaxed);
     }
 
-    // Calibration: into the engine hotter (or cooler), back out by the inverse
+    // Calibration: into the engine hotter (or cooler), back out by the inverse of the gain that sample got
     calGain.setTargetValue (juce::Decibels::decibelsToGain (calibrationDriveDb()));
-    const bool calibrated = calGain.isSmoothing() || std::abs (calGain.getTargetValue() - 1.0f) > 1.0e-6f;
-    if (calibrated)
-        for (int i = 0; i < n; ++i)
-        {
-            const float g = calRamp[(size_t) i] = calGain.getNextValue();
-            for (int c = 0; c < numCh; ++c) buffer.getWritePointer (c)[i] *= g;
-        }
-    else
-        calGain.skip (n);
+    for (int i = 0; i < n; ++i)
+    {
+        const float g = calGain.getNextValue();
+        calRamp[(size_t) i] = calWait.process (g);
+        for (int c = 0; c < numCh; ++c) buffer.getWritePointer (c)[i] *= g;
+    }
 
     engine.process (block);
     for (int c = 0; c < 2; ++c) led[c] = engine.getDriveLed (c);
 
-    if (calibrated)
-        for (int i = 0; i < n; ++i)
-        {
-            const float g = 1.0f / calRamp[(size_t) i];
-            for (int c = 0; c < numCh; ++c) buffer.getWritePointer (c)[i] *= g;
-        }
+    for (int i = 0; i < n; ++i)
+    {
+        const float g = 1.0f / calRamp[(size_t) i];
+        for (int c = 0; c < numCh; ++c) buffer.getWritePointer (c)[i] *= g;
+    }
 
     // Harmonics drawer: the clean twin and what the saturation added, both mono, measured right
     // here, after the input trim and the Cashmere / Zener and before Blend, output trim and
@@ -392,7 +410,7 @@ void LustreAudioProcessor::processActive (juce::AudioBuffer<float>& buffer)
         {
             float cl = 0.0f, ad = 0.0f;
             for (int c = 0; c < numCh; ++c) { cl += engine.getClean (c)[i]; ad += engine.getResidual (c)[i]; }
-            const float g = calibrated ? k / calRamp[(size_t) i] : k;   // at the signal's level, like the dry
+            const float g = k / calRamp[(size_t) i];   // at the signal's level, like the dry
             const auto slot = (start + (uint64_t) i) & (kScopeSize - 1);
             scope[slot].store ({ cl * g, ad * g }, std::memory_order_relaxed);
         }
@@ -423,7 +441,7 @@ void LustreAudioProcessor::processActive (juce::AudioBuffer<float>& buffer)
 
     for (int i = 0; i < n; ++i)
     {
-        const float g = outGain.getNextValue();
+        const float g = outGain.getNextValue() * linkWait.process (linkGain.getNextValue());
         for (int c = 0; c < numCh; ++c) buffer.getWritePointer (c)[i] *= g;
     }
 
@@ -649,6 +667,18 @@ bool LustreAudioProcessor::restoreState (const void* data, int sizeInBytes)
         return false;
 
     auto tree = juce::ValueTree::fromXml (*xml);
+    // A damaged state can hold "nan" or "inf", which would silence or break the sound: use the default there
+    auto invalid = [] (const juce::ValueTree& t, const char* name) { return t.hasProperty (name) && ! std::isfinite ((double) t.getProperty (name)); };
+    for (auto* name : { "linkedInput", "pendingOutput", "uiScale" })
+        if (invalid (tree, name)) tree.removeProperty (name, nullptr);
+    for (int i = tree.getNumChildren(); --i >= 0;)
+        if (auto child = tree.getChild (i); invalid (child, "value"))
+        {
+            if (auto* p = apvts.getParameter (child.getProperty ("id").toString()))
+                child.setProperty ("value", p->convertFrom0to1 (p->getDefaultValue()), nullptr);
+            else
+                tree.removeChild (i, nullptr);
+        }
     const int version = (int) tree.getProperty ("stateVersion", 1);
     // Low Latency was removed in 2.1.0: drop it from older sessions before APVTS binds the IDs.
     for (int i = tree.getNumChildren(); --i >= 0;)

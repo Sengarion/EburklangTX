@@ -365,8 +365,8 @@ static int inputZones()
             const int d = RedResidualFilter::delay (rate) * factor;
             RedResidualFilter hp;
             hp.prepare (rate, factor, true);
-            for (int i = 0; i <= 2*d; ++i)
-                pass &= std::abs (hp.process (i == 0 ? 1.0 : 0.0) - (i == d ? 1.0 : 0.0)) < 1.e-12;
+            for (int i = 0; i <= 2*d; ++i)   // the wide output passes straight through
+                pass &= hp.process (i == 0 ? 1.0 : 0.0) == (i == 0 ? 1.0 : 0.0);
             hp.prepare (rate, factor);
             std::vector<double> ir ((size_t) (2*d + 1));
             for (int i = 0; i <= 2*d; ++i) ir[(size_t) i] = hp.process (i == 0 ? 1.0 : 0.0);

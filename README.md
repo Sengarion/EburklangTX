@@ -17,7 +17,7 @@ A mastering saturation plugin for macOS, Windows and Linux (VST3 and CLAP), buil
 - **Auto Gain** and **Match** keep the level steady, so you judge the colour and not the volume.
 - **Calibration**, **Blend**, **Mono** and 2x / 4x / 8x **oversampling** (4x by default).
 
-Latency is 3749 samples at 48 kHz (78 ms) and is reported to the host. It is meant for mixing and mastering, not for playing live through it.
+Latency is 3653 samples at 48 kHz (76 ms) and is reported to the host. It is meant for mixing and mastering, not for playing live through it.
 
 ## Download and install
 
