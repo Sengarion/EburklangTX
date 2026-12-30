@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "")
 set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "Universal binary")
-set(LUSTRE_VERSION 3.3.2)
+set(LUSTRE_VERSION 3.4.0)
 # Red comes in earlier on the knob (Source/Voicings.h, redTravel). Off = the later curve of 3.0.1.
 option(LUSTRE_EARLY_RED "Earlier Red knob curve" ON)
 if(NOT LUSTRE_EARLY_RED)
