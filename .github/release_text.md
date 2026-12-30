@@ -1,24 +1,21 @@
 Lustre TX is a mastering saturation plugin (VST3 and CLAP) that adds subtle, dense harmonics rather than obvious distortion.
 
-### New in 3.3.1
+### New in 3.3.2
 
-The sound is the same as in 3.3.0. This version fixes levels that jumped for a moment because the plugin delays the sound:
+The sound and the latency are the same as in 3.3.1. This version fixes the level when a host automates **Input** and **Output** together with **Auto Gain** on: the order in which the host sent the two changes could move Output twice, for example 6 dB too loud or too quiet after a 6 dB move. When both change together, the Output you automated now counts.
 
-- **Match** no longer plays the first loud note after a quiet part too loud (up to 12 dB in 3.3.0).
-- **Auto Gain** and **Calibration** no longer make the level jump for about 0.1 s when you change Input or Calibration during playback.
-- The latency is 2 ms shorter.
-- Saved settings that contain invalid numbers no longer silence the plugin.
+If you automate both trims, it is still safest to turn Auto Gain off: with it on, Output can follow Input when only Input changes.
 
 ### Downloads
 
 | File | For |
 |---|---|
-| `Lustre-TX-3.3.1-macOS-Apple-silicon.zip` | Macs with an M1 chip or newer, macOS 11 or later |
-| `Lustre-TX-3.3.1-macOS-Intel.zip` | Intel Macs, macOS 11 or later |
-| `Lustre-TX-3.3.1-Windows-x64.zip` | Windows 10 and 11, 64-bit |
-| `Lustre-TX-3.3.1-Windows-arm64.zip` | Windows 11 on ARM, for hosts that run natively on ARM (other hosts there need the x64 version) |
-| `Lustre-TX-3.3.1-Linux-x64.zip` | 64-bit PCs with Ubuntu 22.04 or a distribution at least as new (glibc 2.35) |
-| `Lustre-TX-3.3.1-Linux-arm64.zip` | The same for 64-bit ARM |
+| `Lustre-TX-3.3.2-macOS-Apple-silicon.zip` | Macs with an M1 chip or newer, macOS 11 or later |
+| `Lustre-TX-3.3.2-macOS-Intel.zip` | Intel Macs, macOS 11 or later |
+| `Lustre-TX-3.3.2-Windows-x64.zip` | Windows 10 and 11, 64-bit |
+| `Lustre-TX-3.3.2-Windows-arm64.zip` | Windows 11 on ARM, for hosts that run natively on ARM (other hosts there need the x64 version) |
+| `Lustre-TX-3.3.2-Linux-x64.zip` | 64-bit PCs with Ubuntu 22.04 or a distribution at least as new (glibc 2.35) |
+| `Lustre-TX-3.3.2-Linux-arm64.zip` | The same for 64-bit ARM |
 
 ### Install
 

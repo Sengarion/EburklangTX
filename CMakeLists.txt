@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "")
 set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "Universal binary")
-set(LUSTRE_VERSION 3.3.1)
+set(LUSTRE_VERSION 3.3.2)
 # Red comes in earlier on the knob (Source/Voicings.h, redTravel). Off = the later curve of 3.0.1.
 option(LUSTRE_EARLY_RED "Earlier Red knob curve" ON)
 if(NOT LUSTRE_EARLY_RED)
@@ -146,7 +146,9 @@ if(LUSTRE_BUILD_TOOLS)
     juce_add_console_app(LustreHostTest PRODUCT_NAME "LustreHostTest")
     target_sources(LustreHostTest PRIVATE Tools/HostTest.cpp)
     target_compile_definitions(LustreHostTest PRIVATE LUSTRE_FEEDBACK_MODE=${feedback_index} LUSTRE_PLUGIN_ID="${LUSTRE_ID}" JUCE_MODAL_LOOPS_PERMITTED=1 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_PLUGINHOST_VST3=1)
-    target_include_directories(LustreHostTest PRIVATE ${clap-juce-extensions_SOURCE_DIR}/clap-libs/clap/include)
+    get_target_property(juce_modules juce::juce_audio_processors INTERFACE_JUCE_MODULE_PATH)
+    target_include_directories(LustreHostTest PRIVATE ${clap-juce-extensions_SOURCE_DIR}/clap-libs/clap/include
+        ${juce_modules}/juce_audio_processors_headless/format_types/VST3_SDK)
     target_link_libraries(LustreHostTest PRIVATE juce::juce_audio_processors ${CMAKE_DL_LIBS}
         PUBLIC juce::juce_recommended_config_flags)
 

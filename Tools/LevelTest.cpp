@@ -1,6 +1,7 @@
 // Levels stay in step with the delayed sound, through the real processor (ctest levels.timing):
 // Match, Calibration and Auto Gain change nothing audible while they act, the Output Trim still acts at
 // once, the reported latency is the real one, and invalid numbers in a saved state fall back to the defaults.
+#include <thread>
 #include "../Source/PluginProcessor.h"
 #include <cstdio>
 #include <limits>
@@ -262,6 +263,77 @@ static void trimMoves()
     check (bad == 0, juce::String (moves) + " random moves: outside the range by " + juce::String (worst, 2) + " dB at most, " + juce::String (bad) + " times");
 }
 
+// Both trims changed before the same block, in either order, as a host does when both lanes are automated:
+// what the host asked for Output counts. Moves with time in between are gestures: there Output follows Input.
+static void trimOrder()
+{
+    std::printf ("Both trims in one block, either order (dB)\n");
+    for (float mix : { 0.0f, 100.0f })
+        for (bool linked : { true, false })
+            for (float in : { 6.0f, -6.0f })
+            {
+                double settled[2] {}, low[2] {}, high[2] {};
+                bool ok = true;
+                for (int outputFirst = 0; outputFirst < 2; ++outputFirst)
+                {
+                    Live x (mix), y (0.0f);
+                    x.autoGain (linked); x.play (40);
+                    const float before = x.play (1);
+                    x.clear();
+                    if (outputFirst) { x.output (-in); set (x.p, ParamIDs::input, in); }
+                    else             { set (x.p, ParamIDs::input, in); x.output (-in); }
+                    x.play (40);
+                    settled[outputFirst] = re (x.play (1), before);
+                    low[outputFirst] = x.lowest; high[outputFirst] = x.highest;
+                    x.p.followInputTrim();
+                    juce::MemoryBlock state;
+                    x.p.getStateInformation (state);
+                    ok &= x.finite && std::abs (settled[outputFirst]) < 0.1 && std::abs (x.total()) < 1.0e-4f
+                       && std::abs (x.value (ParamIDs::output) + in) < 1.0e-4f
+                       && y.p.restoreState (state.getData(), (int) state.getSize()) && std::abs (y.total()) < 1.0e-4f;
+                }
+                ok &= std::abs (low[0] - low[1]) < 0.01 && std::abs (high[0] - high[1]) < 0.01;
+                check (ok, "Input " + juce::String (in, 0) + ", Output " + juce::String (-in, 0) + ", Auto Gain " + (linked ? "on" : "off") + ", Blend " + juce::String (mix, 0)
+                           + ": Input first " + juce::String (settled[0], 2) + ", Output first " + juce::String (settled[1], 2));
+            }
+
+    auto gesture = [] (const juce::String& name, float total, auto&& moves)
+    {
+        Live x (0.0f);
+        moves (x);
+        x.play (40);
+        x.p.followInputTrim();
+        const double settled = re (x.play (1), x.tone);
+        check (x.finite && std::abs (settled - total) < 0.1 && std::abs (x.total() - total) < 1.0e-4f,
+               name + ": " + juce::String (settled, 2) + ", expected " + juce::String (total, 0));
+    };
+    gesture ("Both, then both back to 0 (a rewind), Output first", 0, [] (Live& x)
+    {
+        x.output (-6); set (x.p, ParamIDs::input, 6); x.play (40); x.p.followInputTrim();
+        x.output (0); set (x.p, ParamIDs::input, 0);
+    });
+    gesture ("Output -6, a block later Input 6", -6, [] (Live& x) { x.output (-6); x.play (1); set (x.p, ParamIDs::input, 6); });
+    gesture ("Output -6, 150 ms later Input 6, no audio in between", -6, [] (Live& x) { x.output (-6); juce::Thread::sleep (150); set (x.p, ParamIDs::input, 6); });
+    gesture ("Output -6 from another thread, then Input 6", -6, [] (Live& x) { std::thread ([&] { x.output (-6); }).join(); set (x.p, ParamIDs::input, 6); });
+    gesture ("Output -6, then the plugin's own Input knob to 6 at once", -6, [] (Live& x)
+    {
+        auto* knob = x.p.apvts.getParameter (ParamIDs::input);
+        x.output (-6);
+        knob->beginChangeGesture(); set (x.p, ParamIDs::input, 6); knob->endChangeGesture();
+    });
+    gesture ("Output -6 and Input 6 twice in one block", 0, [] (Live& x) { for (float v : { 3.0f, 6.0f }) { x.output (-v); set (x.p, ParamIDs::input, v); } });
+    gesture ("Both in one block, then Input alone", 0, [] (Live& x) { x.output (-6); set (x.p, ParamIDs::input, 6); x.play (1); set (x.p, ParamIDs::input, 10); });
+    gesture ("Both at the stops: Output 12, Input 24", 36, [] (Live& x) { x.output (12); set (x.p, ParamIDs::input, 24); });
+    gesture ("Both lanes moving, Output first", 0, [] (Live& x)
+    {
+        for (int k = 0; k <= 160; ++k)
+        {
+            const float v = k == 160 ? 0.0f : 0.1f * (float) std::lround (120.0 - 120.0 * std::cos (juce::MathConstants<double>::twoPi * k / 80.0));
+            x.output (-v); set (x.p, ParamIDs::input, v); x.play (1);
+        }
+    });
+}
+
 // The documented loss of the very top between Blend 0 and 100 %: Blend 50 re Blend 0 at the same frequency,
 // colours off, 48 kHz, 4x. Two aligned signals would give 6.02 dB.
 static void blendTop()
@@ -282,6 +354,7 @@ int main()
     juce::ScopedJuceInitialiser_GUI init;
     repeatedMoves();
     trimMoves();
+    trimOrder();
     blendTop();
     constexpr int at = 48000;
     auto steady = [] (const Swing& s) { return s.lowest > -0.1 && s.highest < 0.1; };

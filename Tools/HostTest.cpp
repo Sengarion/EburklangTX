@@ -5,6 +5,12 @@
 // parameters enumerate, state save -> change -> restore round-trips.
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <clap/clap.h>
+#include <pluginterfaces/vst/ivstaudioprocessor.h>
+#include <pluginterfaces/vst/ivstcomponent.h>
+#include <pluginterfaces/vst/ivstparameterchanges.h>
+#include <pluginterfaces/vst/ivstprocesscontext.h>
+#include <functional>
+#include <thread>
 #include <cstdio>
 #include <vector>
 #include <cmath>
@@ -33,6 +39,121 @@ static bool isDelayedImpulse (const float* samples, int delay)
         if (! std::isfinite (samples[i]) || std::abs (samples[i] - expected) > 1.0e-6f) return false;
     }
     return true;
+}
+
+// A host automating both trims hands over both changes with the same block, in an order of its own choice.
+// Either way the Output Trim must end up where the host put it, with Auto Gain on (the default). The change
+// arrives on an audio thread, as in a host. `block` processes one block of a tone, with the two changes
+// (in dB) in the given order if there are any, and returns the output level re the tone in dB.
+using TrimChange = std::vector<std::pair<bool, double>>;   // is it the Input Trim, value
+static void trimOrder (const char* format, const std::function<double (const TrimChange&)>& block, const std::function<double (bool)>& readout)
+{
+    for (double in : { 6.0, -6.0 })
+        for (bool outputFirst : { false, true })
+        {
+            double level = 0;
+            auto play = [&] (const TrimChange& change) { std::thread ([&] { block (change); for (int i = 0; i < 12; ++i) level = block ({}); }).join(); };
+            play ({ { true, 0.0 } }); play ({ { false, 0.0 } });
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
+            const double before = level;
+            if (outputFirst) play ({ { false, -in }, { true, in } });
+            else             play ({ { true, in }, { false, -in } });
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (100);   // the Output Trim's readout follows on a timer
+            const auto text = juce::String (format) + " Input " + juce::String (in, 0) + " and Output " + juce::String (-in, 0) + " in one block, "
+                + (outputFirst ? "Output" : "Input") + " first: level " + juce::String (level - before, 2) + " dB, readouts " + juce::String (readout (true), 1) + " / " + juce::String (readout (false), 1);
+            CHECK (std::abs (level - before) < 0.1 && std::abs (readout (true) - in) < 0.05 && std::abs (readout (false) + in) < 0.05, text.toRawUTF8());
+        }
+}
+
+static void fillTone (float* x, int n) { for (int i = 0; i < n; ++i) x[i] = 0.01f * (float) std::sin (juce::MathConstants<double>::twoPi * i / 32.0); }
+static double toneLevel (const float* x, int n)
+{
+    double sum = 0;
+    for (int i = 0; i < n; ++i) sum += (double) x[i] * x[i];
+    return 10.0 * std::log10 (sum / n / 5.0e-5 + 1.0e-30);
+}
+
+// The parameter changes of one VST3 process call, in the given order
+struct Vst3Changes final : Steinberg::Vst::IParameterChanges
+{
+    struct Queue final : Steinberg::Vst::IParamValueQueue
+    {
+        Steinberg::Vst::ParamID id = 0; double value = 0;
+        Steinberg::tresult PLUGIN_API queryInterface (const Steinberg::TUID, void** o) override { *o = nullptr; return Steinberg::kNoInterface; }
+        Steinberg::uint32 PLUGIN_API addRef() override { return 1; }
+        Steinberg::uint32 PLUGIN_API release() override { return 1; }
+        Steinberg::Vst::ParamID PLUGIN_API getParameterId() override { return id; }
+        Steinberg::int32 PLUGIN_API getPointCount() override { return 1; }
+        Steinberg::tresult PLUGIN_API getPoint (Steinberg::int32, Steinberg::int32& offset, Steinberg::Vst::ParamValue& v) override { offset = 0; v = value; return Steinberg::kResultTrue; }
+        Steinberg::tresult PLUGIN_API addPoint (Steinberg::int32, Steinberg::Vst::ParamValue, Steinberg::int32&) override { return Steinberg::kResultFalse; }
+    };
+    std::vector<Queue> queues;
+    Steinberg::tresult PLUGIN_API queryInterface (const Steinberg::TUID, void** o) override { *o = nullptr; return Steinberg::kNoInterface; }
+    Steinberg::uint32 PLUGIN_API addRef() override { return 1; }
+    Steinberg::uint32 PLUGIN_API release() override { return 1; }
+    Steinberg::int32 PLUGIN_API getParameterCount() override { return (Steinberg::int32) queues.size(); }
+    Steinberg::Vst::IParamValueQueue* PLUGIN_API getParameterData (Steinberg::int32 i) override { return &queues[(size_t) i]; }
+    Steinberg::Vst::IParamValueQueue* PLUGIN_API addParameterData (const Steinberg::Vst::ParamID&, Steinberg::int32&) override { return nullptr; }
+};
+
+// JUCE's own VST3 host sorts the changes by parameter, so this talks to the plugin directly.
+static void trimOrderVst3 (juce::AudioPluginInstance& p)
+{
+    using namespace Steinberg;
+    auto* client = p.getVST3Client();
+    auto* component = client ? client->getIComponentPtr() : nullptr;
+    Vst::IAudioProcessor* audio = nullptr;
+    CHECK (component && component->queryInterface (Vst::IAudioProcessor::iid, (void**) &audio) == kResultOk && audio, "VST3 audio interface");
+    if (! audio) return;
+    std::array<juce::HostedAudioProcessorParameter*, 2> trim {};   // Output, Input
+    for (int i = 0; i < p.getParameters().size(); ++i)
+        for (int k = 0; k < 2; ++k)
+            if (p.getParameters()[i]->getName (64) == (k ? "Input Trim" : "Output Trim")) trim[(size_t) k] = p.getHostedParameter (i);
+    CHECK (trim[0] && trim[1], "VST3 trims found");
+    if (trim[0] && trim[1])
+    {
+        constexpr int n = 512;
+        p.prepareToPlay (48000, n);
+        juce::AudioBuffer<float> in (2, n), out (2, n);
+        for (int c = 0; c < 2; ++c) fillTone (in.getWritePointer (c), n);
+        trimOrder ("VST3", [&] (const TrimChange& change)
+        {
+            Vst3Changes changes;
+            for (auto& c : change)
+            {
+                changes.queues.emplace_back();
+                changes.queues.back().id = (Vst::ParamID) trim[c.first ? 1 : 0]->getParameterID().getLargeIntValue();
+                changes.queues.back().value = c.first ? (c.second + 12.0) / 36.0 : (c.second + 24.0) / 36.0;
+            }
+            Vst::AudioBusBuffers ib, ob;
+            ib.numChannels = ob.numChannels = 2;
+            ib.channelBuffers32 = const_cast<float**> (in.getArrayOfWritePointers());
+            ob.channelBuffers32 = const_cast<float**> (out.getArrayOfWritePointers());
+            Vst::ProcessContext context {};
+            context.state = Vst::ProcessContext::kPlaying; context.sampleRate = 48000; context.tempo = 120;
+            Vst::ProcessData data;
+            data.processMode = Vst::kRealtime; data.symbolicSampleSize = Vst::kSample32; data.numSamples = n;
+            data.numInputs = data.numOutputs = 1; data.inputs = &ib; data.outputs = &ob;
+            data.inputParameterChanges = &changes; data.processContext = &context;
+            audio->process (data);
+            return toneLevel (out.getReadPointer (0), n);
+        },
+        [&] (bool input)   // from the plugin's own saved state: what a project would store
+        {
+            juce::MemoryBlock host, state;
+            p.getStateInformation (host);
+            double value = -999;
+            if (auto xml = juce::AudioProcessor::getXmlFromBinary (host.getData(), (int) host.getSize()))
+                if (auto* e = xml->getChildByName ("IComponent"))
+                    if (state.fromBase64Encoding (e->getAllSubText()))
+                        if (auto own = juce::AudioProcessor::getXmlFromBinary (state.getData(), (int) state.getSize()))
+                            for (auto* c : own->getChildIterator())
+                                if (c->getStringAttribute ("id") == (input ? "input" : "output")) value = c->getDoubleAttribute ("value");
+            return value;
+        });
+        p.releaseResources();
+    }
+    audio->release();
 }
 
 static int testVst3 (const juce::String& path)
@@ -158,6 +279,7 @@ static int testVst3 (const juce::String& path)
             p->releaseResources();
         }
     }
+    trimOrderVst3 (*p);
     return 0;
 }
 
@@ -371,6 +493,47 @@ static int testClap (const char* path)
                        && isDelayedImpulse (outR.data(), delay % 2048), "first CLAP dry impulse on both channels");
             }
         }
+    }
+    if (prm)
+    {
+        clap_param_info_t trim[2] {}, info {};   // Output, Input
+        for (uint32_t i = 0; i < prm->count (pl); ++i)
+            if (prm->get_info (pl, i, &info))
+                for (int k = 0; k < 2; ++k)
+                    if (std::strcmp (info.name, k ? "Input Trim" : "Output Trim") == 0) trim[k] = info;
+        pl->stop_processing (pl);
+        pl->deactivate (pl);
+        CHECK (trim[0].cookie && trim[1].cookie && pl->activate (pl, 48000.0, 32, 2048) && pl->start_processing (pl), "CLAP trims found");
+        fillTone (inL.data(), 2048); fillTone (inR.data(), 2048);
+        trimOrder ("CLAP", [&] (const TrimChange& change)
+        {
+            std::vector<clap_event_param_value_t> list;
+            for (auto& c : change)
+            {
+                const auto& t = trim[c.first ? 1 : 0];
+                clap_event_param_value_t e {};
+                e.header.size = sizeof (e); e.header.type = CLAP_EVENT_PARAM_VALUE;
+                e.param_id = t.id; e.cookie = t.cookie; e.note_id = e.port_index = e.channel = e.key = -1;
+                const double norm = c.first ? (c.second + 12.0) / 36.0 : (c.second + 24.0) / 36.0;
+                e.value = t.min_value + norm * (t.max_value - t.min_value);
+                list.push_back (e);
+            }
+            clap_input_events_t events {};
+            events.ctx = &list;
+            events.size = [] (const clap_input_events_t* l) { return (uint32_t) static_cast<const std::vector<clap_event_param_value_t>*> (l->ctx)->size(); };
+            events.get = [] (const clap_input_events_t* l, uint32_t i) { return &(*static_cast<const std::vector<clap_event_param_value_t>*> (l->ctx))[i].header; };
+            auto call = pr;
+            call.in_events = &events;
+            pl->process (pl, &call);
+            return toneLevel (outL.data(), 2048);
+        },
+        [&] (bool input)
+        {
+            const auto& t = trim[input ? 1 : 0];
+            double v = 0;
+            prm->get_value (pl, t.id, &v);
+            return 36.0 * (v - t.min_value) / (t.max_value - t.min_value) - (input ? 12.0 : 24.0);
+        });
     }
     pl->stop_processing (pl);
     pl->deactivate (pl);

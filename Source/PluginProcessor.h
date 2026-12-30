@@ -158,6 +158,19 @@ private:
     static_assert (std::atomic<Trims>::is_always_lock_free);
     std::atomic<Trims> trims { Trims{} };
     Trims seenTrims {};   // audio thread: the pair of the previous block
+    // A host can change both trims with the same block, in either order. Then the Output value it sets counts.
+    // It is the same call if the same thread set Output just before Input and has processed nothing in between.
+    // The time limit is for hosts that pass on separate moves without processing, while stopped.
+    static constexpr double kSameCallMs = 100.0;
+    std::atomic<juce::Thread::ThreadID> outputThread { nullptr };
+    std::atomic<double> outputTime { 0.0 };
+    // A move of the Input knob in the plugin's own window always takes Output along.
+    struct InputGesture : juce::AudioProcessorParameter::Listener
+    {
+        std::atomic<bool> active { false };
+        void parameterValueChanged (int, float) override {}
+        void parameterGestureChanged (int, bool starting) override { active = starting; }
+    } inputGesture;
     std::atomic<bool> restoring { false };
     juce::CriticalSection stateLock; // state calls only, never the DSP or parameter callbacks
     bool following = false; // message thread only

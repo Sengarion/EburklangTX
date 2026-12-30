@@ -95,6 +95,7 @@ LustreAudioProcessor::LustreAudioProcessor()
     trims.store ({ pInput->load(), pOutput->load() });
     apvts.addParameterListener (ParamIDs::input, this);
     apvts.addParameterListener (ParamIDs::output, this);
+    apvts.getParameter (ParamIDs::input)->addListener (&inputGesture);
     uiImagesKeepAlive = std::make_shared<juce::SharedResourcePointer<UiImages>>();
     startTimerHz (50);   // Auto Gain's link follows host changes of the Input Trim at this rate
 }
@@ -104,6 +105,7 @@ LustreAudioProcessor::~LustreAudioProcessor()
     stopTimer();
     apvts.removeParameterListener (ParamIDs::input, this);
     apvts.removeParameterListener (ParamIDs::output, this);
+    apvts.getParameter (ParamIDs::input)->removeListener (&inputGesture);
 }
 
 bool LustreAudioProcessor::updateOptions()
@@ -233,6 +235,7 @@ void LustreAudioProcessor::reset()
 void LustreAudioProcessor::process (juce::AudioBuffer<float>& buffer, bool bypassed)
 {
     const int n = buffer.getNumSamples();
+    if (outputThread.load() == juce::Thread::getCurrentThreadId()) outputThread = nullptr;   // changes from here on are a new call
     if (n == 0 || preparedBlock == 0) return;
     juce::ScopedNoDenormals noDenormals;
     for (int c = getTotalNumInputChannels(); c < buffer.getNumChannels(); ++c) buffer.clear (c, 0, n);
@@ -525,6 +528,18 @@ void LustreAudioProcessor::parameterChanged (const juce::String& id, float value
     if (! inputChanged && mirroringOutput.owner == this && std::abs (value - mirroringOutput.value) < 1.0e-4f)
         return;
 
+    const auto thread = juce::Thread::getCurrentThreadId();
+    const double now = juce::Time::getMillisecondCounterHiRes();
+    bool follow = false;   // Output answers this Input move
+    if (inputChanged)
+        follow = pAuto->load() > 0.5f
+              && (inputGesture.active || outputThread.load() != thread || now - outputTime.load() > kSameCallMs);
+    else if (! restoring.load())
+    {
+        outputTime = now;
+        outputThread = thread;
+    }
+
     // Input and Output can be delivered on different threads. Rebase on any intervening
     // change. The audio callback itself only loads the published pair once.
     auto previous = trims.load();
@@ -535,7 +550,7 @@ void LustreAudioProcessor::parameterChanged (const juce::String& id, float value
         next = previous;
         if (inputChanged)
         {
-            if (pAuto->load() > 0.5f)
+            if (follow)
                 next.output = juce::jlimit (kOutMin, kOutMax, previous.output - (value - previous.input));
             next.input = value;
         }
@@ -548,6 +563,7 @@ void LustreAudioProcessor::parameterChanged (const juce::String& id, float value
 void LustreAudioProcessor::followInputTrim()
 {
     if (restoring.load() || following) return;
+    if (outputThread.load() == juce::Thread::getCurrentThreadId()) outputThread = nullptr;   // as in process()
     if (std::abs (trims.load().output - pOutput->load()) < 1.0e-4f) return;
     const juce::ScopedValueSetter<bool> guard (following, true);
     auto* out = apvts.getParameter (ParamIDs::output);
