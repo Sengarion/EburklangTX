@@ -5,6 +5,7 @@ using APVTS = juce::AudioProcessorValueTreeState;
 
 // Output Trim range: wide enough below 0 to absorb the whole Input Trim range (+24 dB) from 0 dB
 static constexpr float kOutMin = -24.0f, kOutMax = 12.0f;
+static constexpr float kInMin = -12.0f, kInMax = 24.0f;
 
 APVTS::ParameterLayout LustreAudioProcessor::createLayout()
 {
@@ -20,7 +21,7 @@ APVTS::ParameterLayout LustreAudioProcessor::createLayout()
         .withStringFromValueFunction ([] (float v, int) { return String (roundToInt (v)); });
 
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::input, 1 }, "Input Trim",
-        NormalisableRange<float> (-12.0f, 24.0f, 0.1f), 0.0f, dbAttr));
+        NormalisableRange<float> (kInMin, kInMax, 0.1f), 0.0f, dbAttr));
     p.push_back (std::make_unique<AudioParameterBool> (ParameterID { ParamIDs::autoGain, 1 }, "Auto Gain", true));
     // Cashmere: Red and/or Blue, each with its own amount (0..30), optionally linked. DRIVE
     // (ID "harmonics") adds harmonics on top and sets the Zener's intensity. Where the starting
@@ -169,7 +170,8 @@ void LustreAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock
     bypassBuf.setSize (2, preparedBlock, false, false, true);
     bypassAmount.reset (sampleRate, 0.02);   // 20 ms fade in and out of bypass
     for (auto* v : { &dryVol, &wetVol }) v->reset (sampleRate, 0.05);
-    for (auto* gain : { &inGain, &outGain, &linkGain, &calGain }) gain->reset (sampleRate, 0.03);
+    for (auto* gain : { &inGain, &outGain, &calGain }) gain->reset (sampleRate, 0.03);
+    linkedInput.reset (sampleRate, 0.03);
     calRamp.assign ((size_t) preparedBlock, 1.0f);
     monoAmount.reset (sampleRate, 0.02);
     const int delay = juce::roundToInt (engine.getLatency());
@@ -198,9 +200,9 @@ void LustreAudioProcessor::initialiseRamps()
     calGain.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (calibrationDriveDb()));
     calWait.fill (calGain.getCurrentValue());
     powerWait.fill (0.0);
-    linkWait.fill (1.0f);
-    linkGain.setCurrentAndTargetValue (1.0f);
-    linkDb = 0.0f;
+    linkWait.fill (0.0);
+    linkedInput.setCurrentAndTargetValue (0.0);
+    wasLinked = pAuto->load() > 0.5f;
     const auto levels = seenTrims = trims.load();
     inGain.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (levels.input));
     outGain.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (levels.output));
@@ -310,17 +312,26 @@ void LustreAudioProcessor::processActive (juce::AudioBuffer<float>& buffer)
     const bool analyse = analysisOpen.load (std::memory_order_relaxed);
     engine.setAnalysis (analyse);
 
-    // Auto Gain: the part of an Output move that answers an Input move waits until that input comes out
     const auto levels = trims.load();
-    if (pAuto->load() > 0.5f)
+    const bool linked = pAuto->load() > 0.5f;
+    if (linked || wasLinked)
     {
-        const float answer = seenTrims.input - levels.input;
-        linkDb += juce::jlimit (juce::jmin (0.0f, answer), juce::jmax (0.0f, answer), levels.output - seenTrims.output);
+        double move = levels.input - seenTrims.input;
+        if (linked != wasLinked)   // switched since the last block: only what the Output Trim answered was linked
+            move = juce::jlimit (juce::jmin (0.0, move), juce::jmax (0.0, move), (double) seenTrims.output - levels.output);
+        const double target = linkedInput.getTargetValue() + move;
+        if (levels.input != seenTrims.input || levels.output != seenTrims.output)
+        {   // A move can interrupt an earlier one. Start all ramps again together, or their sum strays on the way.
+            inGain.setCurrentAndTargetValue (inGain.getCurrentValue());
+            outGain.setCurrentAndTargetValue (outGain.getCurrentValue());
+            linkedInput.setCurrentAndTargetValue (linkedInput.getCurrentValue());
+        }
+        linkedInput.setTargetValue (target);
     }
+    wasLinked = linked;
     seenTrims = levels;
     inGain.setTargetValue (juce::Decibels::decibelsToGain (levels.input));
-    linkGain.setTargetValue (juce::Decibels::decibelsToGain (linkDb));
-    outGain.setTargetValue (juce::Decibels::decibelsToGain (levels.output - linkDb));
+    outGain.setTargetValue (juce::Decibels::decibelsToGain (levels.output));
     const float mix = juce::jlimit (0.0f, 1.0f, pMix->load() / 100.0f);
     dryVol.setTargetValue (2.0f * juce::jmin (0.5f, 1.0f - mix));
     wetVol.setTargetValue (2.0f * juce::jmin (0.5f, mix));
@@ -441,7 +452,10 @@ void LustreAudioProcessor::processActive (juce::AudioBuffer<float>& buffer)
 
     for (int i = 0; i < n; ++i)
     {
-        const float g = outGain.getNextValue() * linkWait.process (linkGain.getNextValue());
+        float g = outGain.getNextValue();
+        const double now = linkedInput.getNextValue(), missed = now - linkWait.process (now);
+        if (missed != 0.0)   // Input moves that came after this sample went in
+            g *= (float) std::pow (10.0, 0.05 * juce::jlimit ((double) (kInMin - kInMax), (double) (kInMax - kInMin), missed));
         for (int c = 0; c < numCh; ++c) buffer.getWritePointer (c)[i] *= g;
     }
 

@@ -78,9 +78,211 @@ static juce::String describe (const juce::String& name, const Swing& s)
     return name + ": " + juce::String (s.lowest, 2) + " to " + juce::String (s.highest, 2) + ", then " + juce::String (s.settled, 2) + " dB";
 }
 
+// Runs a processor block by block on a quiet tone (32 samples per cycle, 1.5 kHz at 48 kHz), with real parameter moves
+// between the blocks. The colours are off and the tone is quiet, so every level follows from the trims.
+struct Live
+{
+    const int block;
+    LustreAudioProcessor p;
+    juce::AudioBuffer<float> b;
+    juce::MidiBuffer midi;
+    float tone;
+    int64_t t = 0;
+    double highest = -1e9, lowest = 1e9;   // level per cycle since the last clear(), in dB re the tone
+    bool finite = true;
+
+    explicit Live (float mix, bool colours = false, double rate = 48000.0, int size = 256) : block (size), b (2, size), tone (0.01f)
+    {
+        set (p, ParamIDs::mix, mix);
+        if (! colours) set (p, ParamIDs::redOn, 0.0f);
+        p.setPlayConfigDetails (2, 2, rate, block);
+        p.prepareToPlay (rate, block);
+        play (32);
+    }
+    void clear() { highest = -1e9; lowest = 1e9; }
+    void input (float v)    { set (p, ParamIDs::input, v); p.followInputTrim(); }
+    void output (float v)   { set (p, ParamIDs::output, v); }
+    void autoGain (bool on) { set (p, ParamIDs::autoGain, on ? 1.0f : 0.0f); }
+    float value (const char* id) const { return p.apvts.getRawParameterValue (id)->load(); }
+    float total() const { return value (ParamIDs::input) + value (ParamIDs::output); }
+
+    float play (int blocks)   // the peak of the last block
+    {
+        for (int k = 0; k < blocks; ++k)
+        {
+            for (int i = 0; i < block; ++i, ++t)
+                for (int c = 0; c < 2; ++c) b.setSample (c, i, tone * (float) std::sin (juce::MathConstants<double>::twoPi * (double) (t % 32) / 32.0));
+            p.processBlock (b, midi);
+            for (int i = 0; i < block; i += 32)
+            {
+                double s = 0;
+                for (int j = i; j < i + 32; ++j) { const double v = b.getSample (0, j); s += v * v; }
+                const double l = 10.0 * std::log10 (s / 16.0 / (tone * tone) + 1.0e-30);
+                finite &= std::isfinite (s);
+                highest = std::max (highest, l); lowest = std::min (lowest, l);
+            }
+        }
+        return b.getMagnitude (0, 0, block);
+    }
+};
+
+static double re (float a, float b) { return 20.0 * std::log10 (a / b + 1.0e-15); }
+
+// Moves that end where they began must leave the level where it was, however often they are repeated
+static void repeatedMoves()
+{
+    std::printf ("Repeated trim moves (peak after each round)\n");
+    struct Run { float mix; double rate; int block; };
+    for (auto& r : { Run { 0, 48000, 256 }, Run { 100, 48000, 256 }, Run { 100, 44100, 256 }, Run { 100, 96000, 512 }, Run { 100, 192000, 1024 } })
+    {
+        Live x (r.mix, true, r.rate, r.block);
+        const float before = x.play (1);
+        juce::String peaks;
+        bool ok = true;
+        for (int round = 0; round < 7; ++round)
+        {
+            x.input (24.0f);  x.play (32);
+            x.output (12.0f); x.play (32);
+            x.input (0.0f);   x.play (32);
+            x.output (0.0f);
+            const float now = x.play (32);
+            peaks << " " << juce::String (now, 6);
+            ok &= x.finite && std::abs (x.total()) < 1.0e-4f && std::abs (re (now, before)) < 0.1;
+        }
+        std::printf ("  before %.6f, then%s\n", before, peaks.toRawUTF8());
+        check (ok, "Input 24, Output 12, Input 0, Output 0, seven times, Blend " + juce::String (r.mix, 0) + ", " + juce::String (r.rate, 0) + " Hz");
+    }
+}
+
+// Every level heard since clear() lies between lo and hi, and the last one is the sum of the two trims
+static void checkRange (Live& x, double lo, double hi, const juce::String& what)
+{
+    const double settled = re (x.play (1), x.tone);
+    check (x.finite && x.lowest > lo - 0.1 && x.highest < hi + 0.1 && std::abs (settled - x.total()) < 0.1,
+           what + ": " + juce::String (x.lowest, 2) + " to " + juce::String (x.highest, 2) + ", then " + juce::String (settled, 2) + " (trims " + juce::String (x.total(), 1) + ")");
+}
+
+static void trimMoves()
+{
+    std::printf ("Trim moves (level heard in dB, Blend 0)\n");
+    auto rounds = [] (const juce::String& name, int n, double lo, double hi, auto&& moves)
+    {
+        Live x (0.0f);
+        x.clear();
+        for (int i = 0; i < n; ++i) moves (x);
+        x.play (32);
+        checkRange (x, lo, hi, name + ", " + juce::String (n) + " times");
+    };
+    rounds ("Reversed: Input -12, Output -24, Input 0, Output 0", 12, -36, 0, [] (Live& x)
+        { x.input (-12); x.play (32); x.output (-24); x.play (32); x.input (0); x.play (32); x.output (0); x.play (32); });
+    rounds ("The same moves 11 ms apart", 12, -36, 0, [] (Live& x)
+        { x.input (-12); x.play (2); x.output (-24); x.play (2); x.input (0); x.play (2); x.output (0); x.play (2); });
+    rounds ("Input 24, Output 12, Input 0, Output 0, 11 ms apart", 12, 0, 36, [] (Live& x)
+        { x.input (24); x.play (2); x.output (12); x.play (2); x.input (0); x.play (2); x.output (0); x.play (2); });
+    rounds ("Small steps at the upper stop: Input 3, Output 12, Input 0", 45, 0, 15, [] (Live& x)
+        { x.input (3); x.play (8); x.output (12); x.play (8); x.input (0); x.play (8); });
+    rounds ("Small steps at the lower stop: Input -3, Output -24, Input 0", 45, -27, 0, [] (Live& x)
+        { x.input (-3); x.play (8); x.output (-24); x.play (8); x.input (0); x.play (8); });
+    rounds ("Input 24 with Auto Gain, back to 0 without it", 12, -24, 0, [] (Live& x)
+        { x.autoGain (true); x.input (24); x.play (32); x.autoGain (false); x.input (0); x.play (32); x.output (0); x.play (32); });
+
+    {
+        Live x (0.0f); x.clear();
+        x.input (12); x.autoGain (false); x.play (32);
+        checkRange (x, 0, 0, "Input 12, Auto Gain off before the next block");
+    }
+    {
+        Live x (0.0f); x.clear();
+        x.input (12); x.play (3); x.autoGain (false); x.play (3); x.autoGain (true); x.play (32);
+        checkRange (x, 0, 0, "Input 12, Auto Gain off and on while it is still in the delay");
+    }
+    {
+        Live x (0.0f); x.autoGain (false); x.clear();
+        x.input (-6); x.play (3); x.autoGain (true); x.play (3); x.input (6); x.play (32);
+        checkRange (x, -6, 0, "Input -6 without Auto Gain, then on, Input 6");
+    }
+    {   // a host playing back both lanes: the pair arrives in the same block
+        Live x (0.0f); x.clear();
+        for (int k = 0; k < 480; ++k)
+        {
+            const float v = 12.0f - 12.0f * (float) std::cos (juce::MathConstants<double>::twoPi * k / 160.0);
+            set (x.p, ParamIDs::input, v); set (x.p, ParamIDs::output, -v); x.play (1);
+        }
+        set (x.p, ParamIDs::input, 0.0f); set (x.p, ParamIDs::output, 0.0f); x.play (32);
+        checkRange (x, -0.1, 0.1, "Both trims automated against each other, 0 to 24 dB");
+    }
+    {
+        Live x (0.0f);
+        x.input (24); x.play (2); x.output (12); x.play (1);
+        x.p.reset(); x.play (32); x.clear(); x.play (32);
+        checkRange (x, 36, 36, "Reset with moves still in the delay");
+    }
+    {
+        LustreAudioProcessor source;
+        juce::MemoryBlock state;
+        set (source, ParamIDs::input, 9.0f); source.followInputTrim(); set (source, ParamIDs::mix, 0.0f); set (source, ParamIDs::redOn, 0.0f);
+        source.getStateInformation (state);
+        Live x (0.0f);
+        for (int i = 0; i < 6; ++i) { x.input (24); x.play (4); x.output (12); x.play (4); x.input (0); x.play (4); x.output (0); x.play (4); }
+        x.play (32); x.clear();
+        check (x.p.restoreState (state.getData(), (int) state.getSize()), "state accepted during playback");
+        x.play (32);
+        checkRange (x, 0, 0, "State recalled during playback: Input 9, Output -9");
+    }
+
+    // Any order of moves with Auto Gain on: what you hear never leaves the range of the settings that were
+    // current while it was on its way (the latency plus the 30 ms ramp)
+    juce::Random random (3);
+    int bad = 0, moves = 0;
+    double worst = 0;
+    for (int run = 0; run < 12; ++run)
+    {
+        Live x (0.0f);
+        std::vector<float> totals ((size_t) 24, x.total());
+        for (int k = 0; k < 160; ++k)
+        {
+            const float v = 0.1f * (float) random.nextInt (361);
+            if (random.nextInt (3)) x.input (v - 12.0f); else x.output (v - 24.0f);
+            ++moves;
+            for (int n = 1 + random.nextInt (random.nextBool() ? 6 : 40); --n >= 0;)
+            {
+                totals.erase (totals.begin()); totals.push_back (x.total());
+                x.clear(); x.play (1);
+                const auto range = std::minmax_element (totals.begin(), totals.end());
+                const double off = std::max (x.highest - *range.second, *range.first - x.lowest);
+                worst = std::max (worst, off);
+                bad += ! x.finite || off > 0.1;
+            }
+        }
+        x.play (32);
+        const double off = std::abs (re (x.play (1), x.tone) - x.total());
+        worst = std::max (worst, off);
+        bad += off > 0.1;
+    }
+    check (bad == 0, juce::String (moves) + " random moves: outside the range by " + juce::String (worst, 2) + " dB at most, " + juce::String (bad) + " times");
+}
+
+// The documented loss of the very top between Blend 0 and 100 %: Blend 50 re Blend 0 at the same frequency,
+// colours off, 48 kHz, 4x. Two aligned signals would give 6.02 dB.
+static void blendTop()
+{
+    std::printf ("Blend 50 re Blend 0, 48 kHz, 4x\n");
+    for (auto& r : { std::pair<double, double> { 1000.0, 6.03 }, { 15000.0, 4.16 }, { 18000.0, 1.53 } })
+    {
+        std::vector<float> x (28800);
+        for (size_t i = 0; i < x.size(); ++i) x[i] = 0.003f * (float) std::sin (juce::MathConstants<double>::twoPi * r.first * (double) i / 48000.0);
+        double l[2] {};
+        for (int k = 0; k < 2; ++k) l[k] = level (run (x, { { ParamIDs::redOn, 0.0f }, { ParamIDs::mix, k ? 50.0f : 0.0f } }, 512, {}), 19200, 4800);
+        check (std::abs (l[1] - l[0] - r.second) < 0.1, juce::String (r.first, 0) + " Hz: " + juce::String (l[1] - l[0], 2) + " dB, documented " + juce::String (r.second, 2));
+    }
+}
+
 int main()
 {
     juce::ScopedJuceInitialiser_GUI init;
+    repeatedMoves();
+    trimMoves();
+    blendTop();
     constexpr int at = 48000;
     auto steady = [] (const Swing& s) { return s.lowest > -0.1 && s.highest < 0.1; };
 

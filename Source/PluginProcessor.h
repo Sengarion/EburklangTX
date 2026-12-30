@@ -131,7 +131,7 @@ private:
     juce::SmoothedValue<float> dryVol, wetVol;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Multiplicative> inGain, outGain;
     // The engine delays the sound by its latency. Whatever has to match a level from before it waits
-    // here for as long: Auto Gain's counter-move, the inverse calibration, and Match's input power.
+    // here for as long: Auto Gain's input moves, the inverse calibration, and Match's input power.
     template <typename T> struct Wait
     {
         std::vector<T> data;
@@ -145,10 +145,14 @@ private:
             return v;
         }
     };
-    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Multiplicative> linkGain;   // Auto Gain's share of the Output Trim
-    Wait<float> linkWait, calWait;
-    Wait<double> powerWait;
-    float linkDb = 0.0f;   // the rest of the Output Trim is the user's own and acts at once
+    // Auto Gain answers an Input move with the Output Trim at once, but the sound still in the engine went
+    // in before that move. It gets the difference in dB: the Input moves made with Auto Gain on, now minus
+    // when the sample went in. Only that difference is ever turned into a gain. It is 0 when nothing moves
+    // and stays within the Input Trim's range, whatever happens to the Output Trim in the meantime.
+    juce::SmoothedValue<double> linkedInput;   // dB, the same 30 ms ramp as the input trim
+    Wait<double> linkWait, powerWait;
+    Wait<float> calWait;
+    bool wasLinked = false;   // audio thread: Auto Gain in the previous block
     // The audio thread consumes one complete trim event. The timer only mirrors Output to the host.
     struct Trims { float input, output; };
     static_assert (std::atomic<Trims>::is_always_lock_free);
