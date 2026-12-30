@@ -81,6 +81,35 @@ jobs:
           cat zip.log; find "unpacked/$z" -type f | sort
           { grep -E 'PASS|FAIL' zip.log; python3 -c "import hashlib,os; print(os.path.getsize('$z.zip'), hashlib.sha256(open('$z.zip','rb').read()).hexdigest())"; find "unpacked/$z" -type f | sort | cut -c1-150 | head -n 20; } | python3 -c "import sys; print('::notice title=Zip ${{ matrix.name }}::'+sys.stdin.read().replace('\r','').replace('\n','%0A'))"
           [ $ok = 1 ]
+      # Two independent testers load the plugins from the zip and try what hosts do. They have no ready-made
+      # versions for ARM. Fixed versions, checked against their checksums.
+      - name: Validate (pluginval, clap-validator)
+        if: "!endsWith(matrix.name, 'arm64')"
+        timeout-minutes: 20
+        run: |
+          say() { python3 -c "import sys; t=sys.stdin.read()[-9000:]; print('::$1 title=$2::'+t.replace('%','%25').replace('\r','').replace('\n','%0A'))"; }
+          mkdir validators; cd validators
+          pv=https://github.com/Tracktion/pluginval/releases/download/v1.0.4
+          cv=https://github.com/free-audio/clap-validator/releases/download/0.4.1/clap-validator-0.4.1-127-g152b982
+          case "$RUNNER_OS" in
+            macOS) pv=$pv/pluginval_macOS.zip; cv=$cv-macos-universal.zip; ps=3c4c533bda0c5059eea3ddaea752d757ee2025041f0f47e6bcb0e87f6082b29f; cs=bbec8cd7d18274e549d5d8c12ece3cec54be966129388dd2e742b9957f2ba9f1 ;;
+            Windows) pv=$pv/pluginval_Windows.zip; cv=$cv-windows.zip; ps=c08e61ce3b96db41636f8ec7e76f4c7e2c13ebdac7fa1b5a1f52b4f32ec715ab; cs=d935c3af0a45c3911ea2e900f4aa5d6709dac82bb485f0c4ce28648ab2cd0c10 ;;
+            *) pv=$pv/pluginval_Linux.zip; cv=$cv-ubuntu-22.04.zip; ps=c01c49d8063965c4c2dea8324468336768f5c9139e0b1caebde14c2400b55352; cs=49edadcfb407ea0dd946ce418300e853fbd2660fa4b0d00e4f19ff8eef24ad90 ;;
+          esac
+          curl -fsSL --retry 3 -o pv.zip "$pv"; curl -fsSL --retry 3 -o cv.zip "$cv"
+          python3 -c "import hashlib,sys; [sys.exit(f'{f}: wrong checksum {h}') for f,w in (('pv.zip','$ps'),('cv.zip','$cs')) if (h:=hashlib.sha256(open(f,'rb').read()).hexdigest())!=w]"
+          for z in pv cv; do case "$RUNNER_OS" in macOS) ditto -x -k $z.zip $z ;; Windows) 7z x -o$z $z.zip > /dev/null ;; *) unzip -q $z.zip -d $z ;; esac; done
+          if [ "$RUNNER_OS" != Windows ]; then tar -xzf cv/*.tar.gz -C cv; fi   # an archive inside the zip
+          cd ..
+          p=$(find validators/pv -type f \( -name pluginval -o -name pluginval.exe \) | head -n 1); c=$(find validators/cv -type f \( -name clap-validator -o -name clap-validator.exe \) | head -n 1); chmod +x "$p" "$c"
+          z="unpacked/Lustre-TX-${{ env.VERSION }}-${{ matrix.name }}"; v="$PWD/$z/Lustre TX.vst3"; l="$PWD/$z/Lustre TX.clap"
+          run=""; if [ "$RUNNER_OS" = Linux ]; then run="xvfb-run -a"; fi
+          if [ "$RUNNER_OS" = Windows ]; then v=$(cygpath -w "$v"); l=$(cygpath -w "$l"); fi
+          $run "$p" --strictness-level 10 --timeout-ms 300000 --validate "$v" > pv.log 2>&1 && a=0 || a=$?
+          $run "$c" validate --only-failed "$l" > cv.log 2>&1 && b=0 || b=$?
+          cat pv.log cv.log
+          { echo "pluginval exit $a, clap-validator exit $b"; grep -E '!!!|FAILED|SUCCESS|\*\*\*' pv.log | head -n 20 || true; tail -n 1 cv.log; } | sed $'s/\x1b\\[[0-9;]*m//g' | say "$([ $a$b = 00 ] && echo notice || echo error)" "Validators ${{ matrix.name }}"
+          [ $a$b = 00 ]
       - uses: actions/upload-artifact@v7
         with:
           name: Lustre-TX-${{ env.VERSION }}-${{ matrix.name }}
