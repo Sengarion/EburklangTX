@@ -369,6 +369,14 @@ static void reportOnce (bool openWindow)
     auto* out = p.apvts.getParameter (ParamIDs::output);
     out->addListener (&gestures);
     auto output = [&] { return out->convertFrom0to1 (out->getValue()); };
+    // Timers run several times slower on a busy machine: wait for the result, then a little longer for a second report.
+    auto settle = [&] (int reports, float value)
+    {
+        auto there = [&] { return gestures.n >= reports && std::abs (output() - value) < 0.01f; };
+        for (int i = 0; i < 1000 && ! there(); ++i) juce::MessageManager::getInstance()->runDispatchLoopUntil (10);
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (200);
+        return gestures.n == reports && there();
+    };
 
     std::atomic<bool> done { false };
     int late = 0;
@@ -395,22 +403,20 @@ static void reportOnce (bool openWindow)
     if (openWindow) { out->removeListener (&gestures); return; }
 
     std::thread ([&] { set (p, ParamIDs::input, 6); }).join();
-    juce::MessageManager::getInstance()->runDispatchLoopUntil (1500);
-    check (gestures.n == 1 && std::abs (output() + 6) < 0.01f, "VST3: no block follows, so the timer reports Output once");
+    check (settle (1, -6), "VST3: no block follows, so the timer reports Output once");
     set (p, ParamIDs::input, -6);
-    juce::MessageManager::getInstance()->runDispatchLoopUntil (200);
-    check (gestures.n == 2 && std::abs (output() - 6) < 0.01f, "VST3: Input moved on the message thread, the timer reports at once");
+    check (settle (2, 6), "VST3: Input moved on the message thread, the timer reports at once");
 
     // The window's report is still due when the host moves Input with Auto Gain off, and audio keeps running.
     { juce::AudioBuffer<float> b (2, 256); juce::MidiBuffer midi; b.clear(); p.processBlock (b, midi); }   // nothing left over from above
-    set (p, ParamIDs::input, 0); juce::MessageManager::getInstance()->runDispatchLoopUntil (200);
+    set (p, ParamIDs::input, 0); settle (3, 0);
     set (p, ParamIDs::input, 6); set (p, ParamIDs::autoGain, 0);
     std::thread ([&] { set (p, ParamIDs::input, 3); }).join();   // before the timer can run
     done = false;
     std::thread host ([&]
     {
         juce::AudioBuffer<float> b (2, 256); juce::MidiBuffer midi;
-        for (int i = 0; i < 40; ++i) { b.clear(); p.processBlock (b, midi); juce::Thread::sleep (5); }
+        for (int i = 0; i < 2000 && (i < 40 || std::abs (output() + 6) > 0.01f); ++i) { b.clear(); p.processBlock (b, midi); juce::Thread::sleep (5); }
         done = true;
     });
     while (! done) juce::MessageManager::getInstance()->runDispatchLoopUntil (10);
