@@ -3,7 +3,7 @@
 #include <initializer_list>
 int main()
 {
-    using namespace orlumetx;
+    using namespace eburklangtx;
     const double knots[] {0.30,0.27,0.21,0.15,0.10,0.05,0.02};
     for (int i = 0; i <= 6; ++i)
         if (std::abs (nominalReturn (i/6.0) - knots[i]) > 1e-12) return 1;

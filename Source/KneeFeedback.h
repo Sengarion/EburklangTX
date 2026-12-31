@@ -2,7 +2,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace orlumetx
+namespace eburklangtx
 {
 struct KneePoint { double value, slope; };
 struct KneeSolution { double value; bool converged; };

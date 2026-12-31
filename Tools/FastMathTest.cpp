@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <random>
-using namespace orlumetx;
+using namespace eburklangtx;
 int main()
 {
     std::mt19937_64 g (7); std::uniform_real_distribution<double> u (0, 1);

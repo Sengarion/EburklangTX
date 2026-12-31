@@ -1,5 +1,5 @@
-// Measurement harness for Orlume TX.
-//   OrlumeMeasure                 -> aliasing + harmonic summary at a few settings
+// Measurement harness for Eburklang TX.
+//   EburklangMeasure                 -> aliasing + harmonic summary at a few settings
 #include "../Source/CashmereEngine.h"
 #include "../Source/Voicings.h"
 #include <juce_audio_formats/juce_audio_formats.h>
@@ -16,7 +16,7 @@
 #include <thread>
 #include <cstring>
 
-using namespace orlumetx;
+using namespace eburklangtx;
 static constexpr double FS = 48000.0;
 
 static bool gLimit = true, gAdaa = true, gMem = false;
@@ -453,7 +453,7 @@ int main (int argc, char** argv)
     }
     if (argc > 1 && std::string (argv[1]) == "music")
     {
-        // music [field=v | field+=v | field*=v ...] (env ORLUMETX_DRIVE = DRIVE 0..30): a music-like signal (bass-heavy pink noise, peaks about
+        // music [field=v | field+=v | field*=v ...] (env EBURKLANGTX_DRIVE = DRIVE 0..30): a music-like signal (bass-heavy pink noise, peaks about
         // -6 dBFS) through each setting with the drawer's analysis on, 4x; prints what the saturation adds
         // (the residual) per octave band, in dB re full scale and re the clean signal in the same band.
         // Single tones can't show this: with many partials at once, intermodulation lands in every band.
@@ -531,7 +531,7 @@ int main (int argc, char** argv)
         std::vector<double> offRes;
         for (auto& c : set)
         {
-            const double knob = std::getenv ("ORLUMETX_DRIVE") ? std::atof (std::getenv ("ORLUMETX_DRIVE")) / 30.0 : 0.0;   // DRIVE 0..30
+            const double knob = std::getenv ("EBURKLANGTX_DRIVE") ? std::atof (std::getenv ("EBURKLANGTX_DRIVE")) / 30.0 : 0.0;   // DRIVE 0..30
             Voicing v = cashmereVoicing (c.r, c.b, c.rv, c.bv, knob, false);
             if (c.r || c.b) v = apply (v);
             CashmereEngine eng; eng.limit20k = true; eng.adaa = true; eng.setVoicing (v); eng.prepare (FS, 480, 1);

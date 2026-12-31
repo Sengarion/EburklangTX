@@ -4,7 +4,7 @@
 #include <vector>
 #include "SubsonicTaps.h"
 
-namespace orlumetx {
+namespace eburklangtx {
 // Subtract only the low end of (wet - linear). Asymmetric FIR keeps 50 ms
 // of lookahead plus two 10 ms rate converters. Run the narrow 25–40 Hz
 // transition near 1 kHz, with matched anti-alias and reconstruction filters.

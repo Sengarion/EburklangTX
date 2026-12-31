@@ -24,7 +24,7 @@ public:
     // While an editor is being resized, an image not cached at the new size is drawn from another
     // size of it (stretched) instead of being decoded and rescaled on every step of the drag.
     int liveResizes = 0;
-    // Editors open in the process. The decoded copies outlive the editors (each OrlumeTXAudioProcessor
+    // Editors open in the process. The decoded copies outlive the editors (each EburklangTXAudioProcessor
     // holds the cache, so reopening a window doesn't decode every PNG again: 35-40 ms -> a few ms);
     // when the last editor closes, only the sizes it was drawing at are kept (about 5-8 MB at 2x).
     int openEditors = 0;
@@ -122,11 +122,11 @@ private:
 };
 
 // ---------------------------------------------------------------------------
-class OrlumeTXAudioProcessorEditor : public juce::AudioProcessorEditor, private juce::Timer
+class EburklangTXAudioProcessorEditor : public juce::AudioProcessorEditor, private juce::Timer
 {
 public:
-    explicit OrlumeTXAudioProcessorEditor (OrlumeTXAudioProcessor&);
-    ~OrlumeTXAudioProcessorEditor() override;
+    explicit EburklangTXAudioProcessorEditor (EburklangTXAudioProcessor&);
+    ~EburklangTXAudioProcessorEditor() override;
 
     void paint (juce::Graphics&) override;
     void paintOverChildren (juce::Graphics&) override;
@@ -145,7 +145,7 @@ private:
     // push button: 'led' = colour of its lit lens (transparent = a plain anodized cap, pushed in when on)
     void setupButton (juce::ToggleButton&, juce::Colour anodize, juce::Colour led, const juce::String& legend);
 
-    OrlumeTXAudioProcessor& proc;
+    EburklangTXAudioProcessor& proc;
     AnalogLookAndFeel lnf;
     using SA = juce::AudioProcessorValueTreeState::SliderAttachment;
     using BA = juce::AudioProcessorValueTreeState::ButtonAttachment;
@@ -162,7 +162,7 @@ private:
     LedMeter meter;
     InputMeter inMeter;
     CalibrationLabel calLabel { *proc.apvts.getParameter (ParamIDs::calibration) };
-    orlumetx::SaturationOnset onset;   // background thread: where the current settings start to saturate
+    eburklangtx::SaturationOnset onset;   // background thread: where the current settings start to saturate
     juce::TooltipWindow tooltips { this, 700 };
     HarmonicsDrawer drawer { proc };   // on top of everything; slides up from the bottom edge
     float driveLed[2] { 0, 0 };
@@ -170,5 +170,5 @@ private:
     juce::Image panelTexture;
     juce::Rectangle<int> secInput, secCashmere, secOutput;
 
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (OrlumeTXAudioProcessorEditor)
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (EburklangTXAudioProcessorEditor)
 };

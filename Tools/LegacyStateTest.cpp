@@ -1,12 +1,12 @@
 // Projects saved under the plugin's former name, Lustre TX: every state in the given folder must load whole.
-// Usage: OrlumeLegacyStateTest <folder with the .xml files>. See docs/BRAND_MIGRATION.md.
+// Usage: EburklangLegacyStateTest <folder with the .xml files>. See docs/BRAND_MIGRATION.md.
 #include "../Source/PluginProcessor.h"
 #include <cstdio>
 
 int main (int argc, char** argv)
 {
     const juce::ScopedJuceInitialiser_GUI init;
-    if (argc < 2) { std::printf ("usage: OrlumeLegacyStateTest <folder>\n"); return 2; }
+    if (argc < 2) { std::printf ("usage: EburklangLegacyStateTest <folder>\n"); return 2; }
     int failed = 0;
     auto check = [&] (bool ok, const juce::String& what) { if (! ok) { ++failed; std::printf ("FAIL %s\n", what.toRawUTF8()); } };
     const auto files = juce::File::getCurrentWorkingDirectory().getChildFile (juce::String::fromUTF8 (argv[1])).findChildFiles (juce::File::findFiles, false, "*.xml");
@@ -17,7 +17,7 @@ int main (int argc, char** argv)
         if (saved == nullptr) { check (false, file.getFileName()); continue; }
         juce::MemoryBlock data, again;
         juce::AudioProcessor::copyXmlToBinary (*saved, data);
-        OrlumeTXAudioProcessor p;
+        EburklangTXAudioProcessor p;
         check (p.restoreState (data.getData(), (int) data.getSize()), file.getFileName() + " is accepted");
         int count = 0;
         for (auto* base : p.getParameters())

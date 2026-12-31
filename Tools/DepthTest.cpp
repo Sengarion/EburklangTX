@@ -4,7 +4,7 @@
 #include <cstdio>
 #include <vector>
 #include <chrono>
-using namespace orlumetx;
+using namespace eburklangtx;
 using Mono = std::vector<float>;
 using Stereo = std::array<Mono, 2>;
 static int failures = 0;

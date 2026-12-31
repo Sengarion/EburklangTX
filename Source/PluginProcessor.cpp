@@ -7,7 +7,7 @@ using APVTS = juce::AudioProcessorValueTreeState;
 static constexpr float kOutMin = -24.0f, kOutMax = 12.0f;
 static constexpr float kInMin = -12.0f, kInMax = 24.0f;
 
-APVTS::ParameterLayout OrlumeTXAudioProcessor::createLayout()
+APVTS::ParameterLayout EburklangTXAudioProcessor::createLayout()
 {
     using namespace juce;
     std::vector<std::unique_ptr<RangedAudioParameter>> p;
@@ -68,7 +68,7 @@ APVTS::ParameterLayout OrlumeTXAudioProcessor::createLayout()
     return { p.begin(), p.end() };
 }
 
-OrlumeTXAudioProcessor::OrlumeTXAudioProcessor()
+EburklangTXAudioProcessor::EburklangTXAudioProcessor()
     : AudioProcessor (BusesProperties()
                         .withInput ("Input", juce::AudioChannelSet::stereo(), true)
                         .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
@@ -107,7 +107,7 @@ OrlumeTXAudioProcessor::OrlumeTXAudioProcessor()
     startTimerHz (50);   // Auto Gain's link follows host changes of the Input Trim at this rate
 }
 
-OrlumeTXAudioProcessor::~OrlumeTXAudioProcessor()
+EburklangTXAudioProcessor::~EburklangTXAudioProcessor()
 {
     stopTimer();
     apvts.removeParameterListener (ParamIDs::input, this);
@@ -115,7 +115,7 @@ OrlumeTXAudioProcessor::~OrlumeTXAudioProcessor()
     apvts.getParameter (ParamIDs::input)->removeListener (&inputGesture);
 }
 
-bool OrlumeTXAudioProcessor::updateOptions()
+bool EburklangTXAudioProcessor::updateOptions()
 {
     const bool mono = pMono->load() > 0.5f;
     engine.setChannelTolerance (pTol->load() > 0.5f && ! mono);
@@ -123,14 +123,14 @@ bool OrlumeTXAudioProcessor::updateOptions()
     return mono;
 }
 
-bool OrlumeTXAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
+bool EburklangTXAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 {
     const auto out = layouts.getMainOutputChannelSet();
     if (out != juce::AudioChannelSet::mono() && out != juce::AudioChannelSet::stereo()) return false;
     return out == layouts.getMainInputChannelSet();
 }
 
-void OrlumeTXAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
+void EburklangTXAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     const int nch = juce::jmax (1, getTotalNumOutputChannels());
     preparedBlock = juce::jmax (1, samplesPerBlock);
@@ -163,7 +163,7 @@ void OrlumeTXAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlo
         loudAmount.setCurrentAndTargetValue (pLoud->load() > 0.5f ? 1.0f : 0.0f);
     }
 
-    for (int p = 0; p < orlumetx::CashmereEngine::kNumPaths; ++p)
+    for (int p = 0; p < eburklangtx::CashmereEngine::kNumPaths; ++p)
     {
         if (! engine.isBuilt (p)) continue;
         auto& d = dryLines[(size_t) p];
@@ -172,7 +172,7 @@ void OrlumeTXAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlo
         d.setDelay ((float) engine.getPathLatency (p));
         d.reset();
     }
-    dryBuf.setSize (orlumetx::CashmereEngine::kNumPaths * 2, preparedBlock, false, false, true);
+    dryBuf.setSize (eburklangtx::CashmereEngine::kNumPaths * 2, preparedBlock, false, false, true);
     bypassDelay.prepare ({ sampleRate, (juce::uint32) preparedBlock, (juce::uint32) nch });
     bypassDelay.setMaximumDelayInSamples (juce::roundToInt (engine.getLatency()) + 2);
     bypassDelay.reset();
@@ -192,7 +192,7 @@ void OrlumeTXAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlo
     setLatencySamples (delay);
 }
 
-void OrlumeTXAudioProcessor::initialiseRamps()
+void EburklangTXAudioProcessor::initialiseRamps()
 {
     firstBlock = true;
     scopeStart = scopeEnd.load();
@@ -218,13 +218,13 @@ void OrlumeTXAudioProcessor::initialiseRamps()
     monoAmount.setCurrentAndTargetValue (pMono->load() > 0.5f ? 1.0f : 0.0f);
 }
 
-void OrlumeTXAudioProcessor::reset()
+void EburklangTXAudioProcessor::reset()
 {
     if (preparedBlock == 0) return;
     engine.setVoicing (currentVoicing());
     updateOptions();
     engine.setOversamplingIndex ((int) pOs->load(), true);
-    for (int i = 0; i < orlumetx::CashmereEngine::kNumPaths; ++i)
+    for (int i = 0; i < eburklangtx::CashmereEngine::kNumPaths; ++i)
         if (engine.isBuilt (i)) dryLines[(size_t) i].reset();
     bypassDelay.reset();
     for (auto* bank : { &kIn, &kOut })
@@ -239,7 +239,7 @@ void OrlumeTXAudioProcessor::reset()
     initialiseRamps();
 }
 
-void OrlumeTXAudioProcessor::process (juce::AudioBuffer<float>& buffer, bool bypassed)
+void EburklangTXAudioProcessor::process (juce::AudioBuffer<float>& buffer, bool bypassed)
 {
     const int n = buffer.getNumSamples();
     if (outputThread.load() == juce::Thread::getCurrentThreadId()) outputThread = nullptr;   // changes from here on are a new call
@@ -270,7 +270,7 @@ void OrlumeTXAudioProcessor::process (juce::AudioBuffer<float>& buffer, bool byp
     }
 }
 
-void OrlumeTXAudioProcessor::processChunk (juce::AudioBuffer<float>& buffer, bool bypassed)
+void EburklangTXAudioProcessor::processChunk (juce::AudioBuffer<float>& buffer, bool bypassed)
 {
     const int numCh = juce::jmin (getTotalNumOutputChannels(), 2);
     const int n = buffer.getNumSamples();
@@ -313,7 +313,7 @@ void OrlumeTXAudioProcessor::processChunk (juce::AudioBuffer<float>& buffer, boo
         bypassAmount.skip (n);
 }
 
-void OrlumeTXAudioProcessor::processActive (juce::AudioBuffer<float>& buffer)
+void EburklangTXAudioProcessor::processActive (juce::AudioBuffer<float>& buffer)
 {
     const int numCh = juce::jmin (getTotalNumOutputChannels(), 2);
     const int n = buffer.getNumSamples();
@@ -388,7 +388,7 @@ void OrlumeTXAudioProcessor::processActive (juce::AudioBuffer<float>& buffer)
     }
     // Blend's dry taps, after the input trim (the output trim then sets the level of dry and wet
     // alike, so Auto Gain keeps the Blend balanced), one per path (all kept running so any of them can be faded in)
-    for (int p = 0; p < orlumetx::CashmereEngine::kNumPaths; ++p)
+    for (int p = 0; p < eburklangtx::CashmereEngine::kNumPaths; ++p)
         for (int c = 0; c < numCh && engine.isBuilt (p); ++c)
         {
             auto& d = dryLines[(size_t) p];
@@ -502,7 +502,7 @@ void OrlumeTXAudioProcessor::processActive (juce::AudioBuffer<float>& buffer)
     if (numCh == 1) { outPeak[1].store (outPeak[0].load()); inPeak[1].store (inPeak[0].load()); }
 }
 
-int OrlumeTXAudioProcessor::copyScope (float* clean, float* added, int n) const noexcept
+int EburklangTXAudioProcessor::copyScope (float* clean, float* added, int n) const noexcept
 {
     if (n <= 0 || n > kScopeSize) return 0;
     const auto start = scopeStart.load();
@@ -526,12 +526,12 @@ int OrlumeTXAudioProcessor::copyScope (float* clean, float* added, int n) const 
 // thread still reaches parameterChanged while setValueNotifyingHost is on the stack.
 struct OutputEcho
 {
-    OrlumeTXAudioProcessor* owner = nullptr;
+    EburklangTXAudioProcessor* owner = nullptr;
     float value = 0;
 };
 static thread_local OutputEcho mirroringOutput;
 
-void OrlumeTXAudioProcessor::parameterChanged (const juce::String& id, float value)
+void EburklangTXAudioProcessor::parameterChanged (const juce::String& id, float value)
 {
     const bool inputChanged = id == ParamIDs::input;
     if (! inputChanged && mirroringOutput.owner == this && std::abs (value - mirroringOutput.value) < 1.0e-4f)
@@ -572,7 +572,7 @@ void OrlumeTXAudioProcessor::parameterChanged (const juce::String& id, float val
     if (follow && byAudio) outputOwed = true;
 }
 
-void OrlumeTXAudioProcessor::followInputTrim()
+void EburklangTXAudioProcessor::followInputTrim()
 {
     if (restoring.load() || following) return;
     if (outputThread.load() == juce::Thread::getCurrentThreadId()) outputThread = nullptr;   // as in process()
@@ -580,7 +580,7 @@ void OrlumeTXAudioProcessor::followInputTrim()
     reportOutput();
 }
 
-void OrlumeTXAudioProcessor::reportOutput()
+void EburklangTXAudioProcessor::reportOutput()
 {
     const juce::ScopedValueSetter<bool> guard (following, true);
     auto* out = apvts.getParameter (ParamIDs::output);
@@ -589,12 +589,12 @@ void OrlumeTXAudioProcessor::reportOutput()
     out->endChangeGesture();
 }
 
-bool OrlumeTXAudioProcessor::outputBehind() const
+bool EburklangTXAudioProcessor::outputBehind() const
 {
     return std::abs (trims.load().output - pOutput->load()) >= 1.0e-4f;
 }
 
-void OrlumeTXAudioProcessor::setOutputToTrim()
+void EburklangTXAudioProcessor::setOutputToTrim()
 {
     const float target = trims.load().output;
     const juce::ScopedValueSetter<OutputEcho> mirror (mirroringOutput, OutputEcho { this, target });
@@ -602,7 +602,7 @@ void OrlumeTXAudioProcessor::setOutputToTrim()
     out->setValueNotifyingHost (out->convertTo0to1 (target));
 }
 
-void OrlumeTXAudioProcessor::timerCallback()
+void EburklangTXAudioProcessor::timerCallback()
 {
     if (movedByAudio.load())   // the next block reports it; step in only if no block comes
     {
@@ -618,11 +618,11 @@ void OrlumeTXAudioProcessor::timerCallback()
     followInputTrim();
 }
 
-orlumetx::Voicing OrlumeTXAudioProcessor::currentVoicing() const
+eburklangtx::Voicing EburklangTXAudioProcessor::currentVoicing() const
 {
     const double r = pRed->load() / 30.0;
     const double b = pLink->load() > 0.5f ? r : pBlue->load() / 30.0;   // linked: Red's knob sets both
-    auto v = orlumetx::cashmereVoicing (pRedOn->load() > 0.5f, pBlueOn->load() > 0.5f, r, b,
+    auto v = eburklangtx::cashmereVoicing (pRedOn->load() > 0.5f, pBlueOn->load() > 0.5f, r, b,
                                   pHarm->load() / 30.0, pZener->load() > 0.5f);
     v.depth = pDepth->load() > 0.5f;
     return v;
@@ -691,7 +691,7 @@ static void migrateToCashmere (juce::ValueTree& tree)
             if (tree.getChild (i).getProperty ("id").toString() == id) tree.removeChild (i, nullptr);
 }
 
-void OrlumeTXAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
+void EburklangTXAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
     const juce::ScopedLock lock (stateLock);
     auto state = apvts.copyState();
@@ -716,12 +716,12 @@ void OrlumeTXAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
     if (auto xml = state.createXml()) copyXmlToBinary (*xml, destData);
 }
 
-void OrlumeTXAudioProcessor::setStateInformation (const void* data, int sizeInBytes)
+void EburklangTXAudioProcessor::setStateInformation (const void* data, int sizeInBytes)
 {
     restoreState (data, sizeInBytes);
 }
 
-bool OrlumeTXAudioProcessor::restoreState (const void* data, int sizeInBytes)
+bool EburklangTXAudioProcessor::restoreState (const void* data, int sizeInBytes)
 {
     // JUCE XML chunks have an eight-byte header. Reject truncated payloads
     // before JUCE can parse a shorter prefix as a complete document.
@@ -806,8 +806,8 @@ bool OrlumeTXAudioProcessor::restoreState (const void* data, int sizeInBytes)
     return true;
 }
 
-juce::AudioProcessorEditor* OrlumeTXAudioProcessor::createEditor() { return new OrlumeTXAudioProcessorEditor (*this); }
+juce::AudioProcessorEditor* EburklangTXAudioProcessor::createEditor() { return new EburklangTXAudioProcessorEditor (*this); }
 
-#ifndef ORLUMETX_SNAPSHOT
-juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new OrlumeTXAudioProcessor(); }
+#ifndef EBURKLANGTX_SNAPSHOT
+juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new EburklangTXAudioProcessor(); }
 #endif

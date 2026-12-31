@@ -11,12 +11,12 @@ inline int transformerMix (const char* src, const char* dst, double strength, bo
     in.seekg (0);
     std::ofstream out (dst, std::ios::binary);
     constexpr int block = 1024;
-    auto v = orlumetx::cashmereVoicing (true, true, (hot ? 26 : 20)/30., (hot ? 15 : 10)/30.,
+    auto v = eburklangtx::cashmereVoicing (true, true, (hot ? 26 : 20)/30., (hot ? 15 : 10)/30.,
                                    (hot ? 20 : 10)/30., hot);
     v.transformerReturn = strength;
-    if (dynamic) v.programReturns = {orlumetx::nominalReturn ((hot ? 26 : 20)/30.),
-                                     orlumetx::nominalReturn ((hot ? 15 : 10)/30.)};
-    orlumetx::CashmereEngine engine;
+    if (dynamic) v.programReturns = {eburklangtx::nominalReturn ((hot ? 26 : 20)/30.),
+                                     eburklangtx::nominalReturn ((hot ? 15 : 10)/30.)};
+    eburklangtx::CashmereEngine engine;
     engine.broaderRed = dynamic;
     engine.protectSub = dynamic;
     engine.adaa = engine.limit20k = true;

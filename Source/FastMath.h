@@ -6,17 +6,17 @@
 #include <cstdint>
 #include <cstring>
 
-namespace orlumetx::fast
+namespace eburklangtx::fast
 {
 // Two doubles: one register on Apple Silicon and on Intel
 typedef double  V __attribute__ ((vector_size (16)));
 typedef int64_t I __attribute__ ((vector_size (16)));
-#define ORLUMETX_INLINE inline __attribute__ ((always_inline))
+#define EBURKLANGTX_INLINE inline __attribute__ ((always_inline))
 
-ORLUMETX_INLINE void splat (V& v, double x) noexcept { v = V { x, x }; }
+EBURKLANGTX_INLINE void splat (V& v, double x) noexcept { v = V { x, x }; }
 
 // v <- log2 (v), for normal positive values
-ORLUMETX_INLINE void log2 (V& v) noexcept
+EBURKLANGTX_INLINE void log2 (V& v) noexcept
 {
     constexpr int64_t kSqrtHalf = 0x3fe6a09e667f3bcd, kOne = 0x3ff0000000000000;
     constexpr double kMagic = 6755399441055744.0;   // 1.5 * 2^52: integer <-> double by addition
@@ -31,7 +31,7 @@ ORLUMETX_INLINE void log2 (V& v) noexcept
 }
 
 // v <- 2^v, clamped to 2^-1000 .. 2^1000
-ORLUMETX_INLINE void exp2 (V& v) noexcept
+EBURKLANGTX_INLINE void exp2 (V& v) noexcept
 {
     constexpr double kMagic = 6755399441055744.0;
     V lo, hi; splat (lo, -1000.0); splat (hi, 1000.0);
@@ -46,7 +46,7 @@ ORLUMETX_INLINE void exp2 (V& v) noexcept
 }
 
 // q = 1 + |z|^n and r = q^(-1/n), so knee (z) = z * r and its slope = r / q
-ORLUMETX_INLINE void knee (const V& z, double n, double invN, V& q, V& r) noexcept
+EBURKLANGTX_INLINE void knee (const V& z, double n, double invN, V& q, V& r) noexcept
 {
     V a = (V) ((I) z & 0x7fffffffffffffff), tiny;
     splat (tiny, 1.0e-300);
@@ -61,7 +61,7 @@ ORLUMETX_INLINE void knee (const V& z, double n, double invN, V& q, V& r) noexce
     exp2 (r);
 }
 
-ORLUMETX_INLINE void knee (double z, double n, double invN, double& q, double& r) noexcept
+EBURKLANGTX_INLINE void knee (double z, double n, double invN, double& q, double& r) noexcept
 {
     V v, qq, rr;
     splat (v, z);
@@ -77,4 +77,4 @@ inline double tanh (double x) noexcept
     return x * (34459425.0 + z * (4729725.0 + z * (135135.0 + z * (990.0 + z))))
              / (34459425.0 + z * (16216200.0 + z * (945945.0 + z * (13860.0 + z * 45.0))));
 }
-} // namespace orlumetx::fast
+} // namespace eburklangtx::fast

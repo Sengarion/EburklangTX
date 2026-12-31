@@ -1,11 +1,11 @@
 #pragma once
 // Included after CashmereStage. Legacy Red filters its generated bass. The common
 // delayed tone path carries the complete spectrum, including the transition.
-namespace orlumetx
+namespace eburklangtx
 {
 // Original knee. The alternate smooth curve remains available offline.
 inline constexpr bool kSmoothRed = false;
-#if ORLUMETX_FEEDBACK_MODE == 4
+#if EBURKLANGTX_FEEDBACK_MODE == 4
 inline constexpr bool kBroaderRed = true;
 #else
 inline constexpr bool kBroaderRed = false;

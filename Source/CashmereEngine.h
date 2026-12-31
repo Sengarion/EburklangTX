@@ -1,5 +1,5 @@
 // =============================================================================
-//  Orlume TX — transformer / "Cashmere" style saturation engine
+//  Eburklang TX — transformer / "Cashmere" style saturation engine
 //
 //  CashmereZones.h filters the inputs at the original rate, then each active
 //  colour uses its own oversampled knee and flux stages. Their differences
@@ -40,7 +40,7 @@
 #include <memory>
 #include <vector>
 
-namespace orlumetx
+namespace eburklangtx
 {
 
 static constexpr double kPi = 3.14159265358979323846;
@@ -1034,9 +1034,9 @@ private:
 };
 
 // ---------------------------------------------------------------------------
-} // namespace orlumetx
+} // namespace eburklangtx
 #include "CashmereZones.h"
-namespace orlumetx
+namespace eburklangtx
 {
 //  The engine: one CashmerePath per oversampling factor (linear-phase FIR half-bands).
 //  Path index = factor: 0 = 2x, 1 = 4x, 2 = 8x.
@@ -1063,7 +1063,7 @@ public:
     static constexpr int kMaxChannels = CashmerePath::kMaxChannels, kNumPaths = 3;
     bool broaderRed = kBroaderRed;
     bool smoothRed = kSmoothRed; // set before prepare
-    #if ORLUMETX_FEEDBACK_MODE == 4
+    #if EBURKLANGTX_FEEDBACK_MODE == 4
     bool protectSub = true;
     #else
     bool protectSub = false;
@@ -1324,4 +1324,4 @@ private:
     bool analysis = false, residualDirty = false;
 };
 
-} // namespace orlumetx
+} // namespace eburklangtx

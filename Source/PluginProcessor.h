@@ -28,11 +28,11 @@ namespace ParamIDs
     inline constexpr const char* depth      = "depth";
 }
 
-class OrlumeTXAudioProcessor : public juce::AudioProcessor, private juce::Timer, private juce::AudioProcessorValueTreeState::Listener
+class EburklangTXAudioProcessor : public juce::AudioProcessor, private juce::Timer, private juce::AudioProcessorValueTreeState::Listener
 {
 public:
-    OrlumeTXAudioProcessor();
-    ~OrlumeTXAudioProcessor() override;
+    EburklangTXAudioProcessor();
+    ~EburklangTXAudioProcessor() override;
     void reset() override;
     // Keeps the editors' decoded UI images (UiImages, PluginEditor.h) alive while an instance is
     // loaded, so reopening the window doesn't decode them again. Type-erased: the editor header isn't
@@ -78,7 +78,7 @@ public:
     std::atomic<float> inPeakMax { 0.0f };   // input meter: highest peak (after the trim) since the editor last took it
     std::atomic<float> outPeak[2] { { 0.0f }, { 0.0f } };
     float getDriveLed (int ch) const { return led[juce::jlimit (0, 1, ch)].load(); }
-    orlumetx::Voicing currentVoicing() const;   // from the Cashmere controls (the input meter's onset marks use it)
+    eburklangtx::Voicing currentVoicing() const;   // from the Cashmere controls (the input meter's onset marks use it)
 
     // Auto Gain links the trims: while it is on, a change of the Input Trim moves the Output Trim the
     // other way by the same amount (within its -24..+12 dB). Message thread only: called by the
@@ -107,7 +107,7 @@ public:
     int copyScope (float* clean, float* added, int n) const noexcept;
 
 private:
-    orlumetx::CashmereEngine engine;
+    eburklangtx::CashmereEngine engine;
     int preparedBlock = 0;
     void process (juce::AudioBuffer<float>&, bool bypassed);
     void processChunk (juce::AudioBuffer<float>&, bool bypassed);
@@ -126,7 +126,7 @@ private:
     // Blend's dry path: one delay per oversampling path, each matching that path's (fractional)
     // latency, so a factor change fades the dry taps together with the wet. Same Thiran delay and
     // "balanced" rule with 50 ms ramps as the juce::dsp::DryWetMixer it replaces.
-    std::array<juce::dsp::DelayLine<float, juce::dsp::DelayLineInterpolationTypes::Thiran>, orlumetx::CashmereEngine::kNumPaths> dryLines;
+    std::array<juce::dsp::DelayLine<float, juce::dsp::DelayLineInterpolationTypes::Thiran>, eburklangtx::CashmereEngine::kNumPaths> dryLines;
     juce::AudioBuffer<float> dryBuf;   // path p, channel c at p * 2 + c
     juce::SmoothedValue<float> dryVol, wetVol;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Multiplicative> inGain, outGain;
@@ -209,10 +209,10 @@ private:
     // Loudness Match: K-weighted (BS.1770) power of the input (before the trim) and of the mixed
     // output (before the output trim), each averaged over about 3 s; the output is scaled by the
     // square root of their ratio (within +-12 dB, held while the input is near silence).
-    struct KWeight { orlumetx::Biquad shelf, hpf; float process (float x) noexcept { return (float) hpf.process (shelf.process (x)); } };
+    struct KWeight { eburklangtx::Biquad shelf, hpf; float process (float x) noexcept { return (float) hpf.process (shelf.process (x)); } };
     std::array<KWeight, 2> kIn, kOut;
     double loudIn = 0.0, loudOut = 0.0, loudGain = 1.0;
     juce::SmoothedValue<float> loudAmount;   // 0..1, fades the correction in and out
 
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (OrlumeTXAudioProcessor)
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (EburklangTXAudioProcessor)
 };

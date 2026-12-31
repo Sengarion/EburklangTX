@@ -16,13 +16,13 @@ inline int feedbackSweep()
     for (int mode : {0,1,2,3,4})
     {
         const int freq = red ? 3000 : 100;
-        const double step = 2 * orlumetx::kPi * freq / 48000;
+        const double step = 2 * eburklangtx::kPi * freq / 48000;
         const double a = amount / 30.0;
-        auto v = orlumetx::cashmereVoicing (red, !red, a, a, 0, false);
+        auto v = eburklangtx::cashmereVoicing (red, !red, a, a, 0, false);
         if (mode >= 3) v.transformerReturn = mode == 3 ? 0.30 : 0.60;
         if (mode == 0) { v.shaped = false; v.feedback = {}; }
         if (mode == 1) { v.shaped = false; v.feedback = {0.4-0.32*a,0.4-0.32*a}; }
-        orlumetx::CashmereEngine engine;
+        eburklangtx::CashmereEngine engine;
         engine.limit20k = engine.adaa = true;
         engine.setVoicing (v);
         engine.prepare (48000, block, 1);

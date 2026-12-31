@@ -2,7 +2,7 @@
 // 1 kHz residual low-pass, lags -50..220 ms. Real least squares on a
 // 0.125 Hz grid to Nyquist. Target 1 to 28 Hz, raised cosine to 0 at
 // 40 Hz. Error weights 50000 through 25.4 Hz, 1 to 40, then 4+(f-40)/4.
-namespace orlumetx {
+namespace eburklangtx {
 inline constexpr double subsonicTaps[] = {
     0.0002191440207953702, 0.0004406811725579872, 0.000535227063277829, 0.0004706354069597493,
     0.0002439791078929931, -0.0001071631186882076, -0.0005279991571099005, -0.0009493341235981069,

@@ -22,7 +22,7 @@ namespace
 }
 
 // =============================================================================
-SpectrumView::SpectrumView (OrlumeTXAudioProcessor& p) : proc (p)
+SpectrumView::SpectrumView (EburklangTXAudioProcessor& p) : proc (p)
 {
     setOpaque (true);
     setInterceptsMouseClicks (false, false);
@@ -163,7 +163,7 @@ void SpectrumView::paint (Graphics& g)
         gg.setFont (legendFont (11.0f));
         gg.setColour (kLegend);
         gg.drawText ("HARMONICS", Rectangle<float> (r.getX(), 6.0f, 200.0f, 16.0f), Justification::centredLeft, false);
-        // legend, top right: clean (grey) and added by Orlume (amber)
+        // legend, top right: clean (grey) and added by Eburklang (amber)
         gg.setFont (legendFont (9.5f, false));
         float x = r.getRight();
         auto key = [&] (const String& text, Colour c)
@@ -177,7 +177,7 @@ void SpectrumView::paint (Graphics& g)
             gg.fillRect (x, 13.5f, 14.0f, 2.0f);
             x -= 16.0f;
         };
-        key ("added by Orlume", kAmber);
+        key ("added by Eburklang", kAmber);
         key ("clean", kGreyLine);
 
         // grid: every 20 dB, decades and their 2 / 5 steps
@@ -239,11 +239,11 @@ void SpectrumView::paint (Graphics& g)
 }
 
 // =============================================================================
-HarmonicsDrawer::HarmonicsDrawer (OrlumeTXAudioProcessor& p) : proc (p), view (p)
+HarmonicsDrawer::HarmonicsDrawer (EburklangTXAudioProcessor& p) : proc (p), view (p)
 {
     addAndMakeVisible (view);
     setRepaintsOnMouseActivity (false);
-    setTooltip ("Harmonics: the signal clean and what Orlume's saturation adds to it, live (before the Blend and the output trim)");
+    setTooltip ("Harmonics: the signal clean and what Eburklang's saturation adds to it, live (before the Blend and the output trim)");
     const bool open = proc.analysisOpen.load();
     amount = target = open ? 1.0f : 0.0f;
     view.setRunning (open);

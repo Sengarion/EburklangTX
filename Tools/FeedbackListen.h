@@ -100,10 +100,10 @@ inline int feedbackListen (const char* outputDirectory, bool driven = false)
     double rms[2] {}, peak[2] {};
     for (int variant = 0; variant < 2; ++variant)
     {
-        auto v = orlumetx::cashmereVoicing (true, true, driven ? 1.0 : 20.0/30, driven ? 1.0 : 15.0/30, driven ? 1.0 : 10.0/30, driven);
+        auto v = eburklangtx::cashmereVoicing (true, true, driven ? 1.0 : 20.0/30, driven ? 1.0 : 15.0/30, driven ? 1.0 : 10.0/30, driven);
         if (!variant) { v.feedback = {}; v.shaped = false; }
         else if (!v.shaped) return 21;
-        orlumetx::CashmereEngine engine;
+        eburklangtx::CashmereEngine engine;
         engine.limit20k = engine.adaa = true;
         engine.setBiasMemory (true);
         engine.setVoicing (v);
@@ -144,7 +144,7 @@ inline int feedbackListen (const char* outputDirectory, bool driven = false)
         const double l = render.getRMSLevel (0,0,length), r = render.getRMSLevel (1,0,length);
         const double actualRms = std::sqrt ((l*l+r*r)/2);
         if (!(actualPeak < 0.89 && std::abs (20*std::log10 (actualRms/target)) < 0.01)) return 26;
-        const auto file = dir.getChildFile (v ? "Orlume-v3-shaped.wav" : "Orlume-v233.wav");
+        const auto file = dir.getChildFile (v ? "Eburklang-v3-shaped.wav" : "Eburklang-v233.wav");
         juce::TemporaryFile tmp (file);
         {
             std::unique_ptr<juce::OutputStream> stream = tmp.getFile().createOutputStream();

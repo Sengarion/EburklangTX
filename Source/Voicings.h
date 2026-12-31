@@ -5,7 +5,7 @@
 #include "VoicingTables.h"
 #include <complex>
 
-namespace orlumetx
+namespace eburklangtx
 {
 
 namespace detail
@@ -83,7 +83,7 @@ namespace detail
 // (3.3.0). DRIVE doesn't change the tone.
 inline constexpr double kRedToneDb = 1.5, kRedToneHz = 8000.0, kBlueToneDb = 1.5, kBlueToneHz = 160.0;
 // The transformer alone (Cashmere off, and what Red starts from) is made lighter in the sub-bass:
-// scales on its even-order flux term (below ~80 Hz) and core (80 Hz up). OrlumeMeasure music.
+// scales on its even-order flux term (below ~80 Hz) and core (80 Hz up). EburklangMeasure music.
 inline constexpr double kTransformerEvenScale = 0.3, kTransformerCoreScale = 1.0;
 // Each colour's zone (see cashmereVoicing): Red the high-mids and highs, Blue the lows and low-mids, Both both
 inline constexpr double kRedAirDb = 5.0, kRedLowCutDb = 6.0, kRedDriveTrimDb = 2.0, kRedCoreCut = 0.9, kRedEvenCut = 1.0;
@@ -91,10 +91,10 @@ inline constexpr double kBlueWarmDb = 11.0, kBlueTopCutDb = 10.0, kBlueDriveTrim
 inline constexpr double kBlueEvenFcAdd = 4.0, kBlueHyst = 2.5, kShiftReach = 2.0;
 
 // Air, the second part of Depth: grows with the Red knob, next to what Red itself adds.
-#ifndef ORLUMETX_AIR_US
- #define ORLUMETX_AIR_US 9.0
+#ifndef EBURKLANGTX_AIR_US
+ #define EBURKLANGTX_AIR_US 9.0
 #endif
-inline constexpr double kAirSeconds = ORLUMETX_AIR_US * 1.0e-6, kAirPower = 1.8;
+inline constexpr double kAirSeconds = EBURKLANGTX_AIR_US * 1.0e-6, kAirPower = 1.8;
 
 // Red adds 1.5 dB per five steps through 10, then 1 dB per five through 20.
 // Applied inside the unity-slope knee, before the two colours meet Zener.
@@ -108,12 +108,12 @@ inline double redSensitivityDb (double amount) noexcept
 // third was nearly silent. This moves the nonlinear stages further along the same Red as the knob rises:
 // 5 sounds like the old 10, 10 like 14, 15 like 17.6, 20 like 21.3. From 25 up nothing changes. The tone
 // shelves keep following the displayed setting. Off = 3.0.1 exactly.
-#ifndef ORLUMETX_EARLY_RED
- #define ORLUMETX_EARLY_RED 1
+#ifndef EBURKLANGTX_EARLY_RED
+ #define EBURKLANGTX_EARLY_RED 1
 #endif
 inline double redTravel (double amount) noexcept
 {
-   #if ORLUMETX_EARLY_RED
+   #if EBURKLANGTX_EARLY_RED
     const double k = 30.0 * juce::jlimit (0.0, 1.0, amount);
     if (k < 25.0) return (k + 6.6 * (1.0 - k / 25.0) * (1.0 - std::exp (-k / 1.2))) / 30.0;
    #endif
@@ -177,7 +177,7 @@ inline Voicing cashmereVoicing (bool redOn, bool blueOn, double r, double b, dou
         // 60-500 Hz, odd and even harmonics, warmth and weight; Both (purple) = both). Shelves at 2.5 kHz
         // and 200 Hz set how much of each band goes into the knee (inverted after it, so the tone doesn't
         // change); the transformer core (odd) and even-order flux (even) put distortion in the bass.
-        // Both is built from these two (above). Measured: OrlumeMeasure bands.
+        // Both is built from these two (above). Measured: EburklangMeasure bands.
         const double wr = std::min (1.0, kShiftReach * red);    // full from 15 on
         const double wb = std::min (1.0, kShiftReach * blue);
         // Red: the highs in, out of the bass
@@ -207,7 +207,7 @@ inline Voicing cashmereVoicing (bool redOn, bool blueOn, double r, double b, dou
         v.emphL -= kRedLowCutDb * wr;
         // The flux stages (core, even term, hysteresis) are what put Red's distortion in the lows on music:
         // the even term rectifies the sub-bass (its corner is 9-18 Hz), the core carries 80 Hz-2.5 kHz
-        // (OrlumeMeasure music). Single
+        // (EburklangMeasure music). Single
         // tones barely showed it, so the first cut (60 %) was too light.
         if (redOn)   // (this block also runs for Blue alone, where red = 0)
         {
@@ -228,19 +228,19 @@ inline Voicing cashmereVoicing (bool redOn, bool blueOn, double r, double b, dou
     }
     for (int j = 0; j < Voicing::kNum; ++j) v.transformer[(size_t) j] = off[j];
     // The shaped network relaxes correction as each Cashmere control rises.
-    #if ORLUMETX_FEEDBACK_MODE >= 2
-    #if ORLUMETX_FEEDBACK_MODE == 4
+    #if EBURKLANGTX_FEEDBACK_MODE >= 2
+    #if EBURKLANGTX_FEEDBACK_MODE == 4
     // Blue's flux weighting reaches full strength by 15. Spread the added
     // sound over the remaining travel while keeping both endpoints intact.
     if (blueOn)
         v.blueMix = std::pow (10.0, -0.5 * (1.0 - b * b) * (1.0 - std::exp (-15.0 * b)));
     v.programReturns = {redOn ? nominalReturn (redTravel (r)) : 0.0, blueOn ? nominalReturn (b) : 0.0};
-    #elif ORLUMETX_FEEDBACK_MODE == 3
+    #elif EBURKLANGTX_FEEDBACK_MODE == 3
     v.transformerReturn = 0.30;
     #endif
     v.shaped = true;
     v.feedback = { redOn ? 0.28 - 0.20*redTravel (r) : 0.0, blueOn ? 0.32 - 0.22*b : 0.0 };
-    #elif ORLUMETX_FEEDBACK_MODE == 1
+    #elif EBURKLANGTX_FEEDBACK_MODE == 1
     auto gain = [] (double x) { return 0.4 - 0.32 * x; };
     v.feedback = { redOn ? gain (r) : 0.0, blueOn ? gain (b) : 0.0 };
     #endif
@@ -262,4 +262,4 @@ inline Voicing cashmereVoicing (bool redOn, bool blueOn, double r, double b, dou
     return v;
 }
 
-} // namespace orlumetx
+} // namespace eburklangtx

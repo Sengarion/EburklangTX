@@ -1,6 +1,6 @@
 # Third-party software
 
-Orlume TX uses the libraries below. They are not in this repository: CMake downloads them when you build. A built plugin contains parts of them, so keep this file with any copy you pass on.
+Eburklang TX uses the libraries below. They are not in this repository: CMake downloads them when you build. A built plugin contains parts of them, so keep this file with any copy you pass on.
 
 JUCE itself is used under the GNU Affero General Public License, version 3 (see [LICENSE](LICENSE)). JUCE lists everything it contains in its `JUCE.spdx.json`.
 

@@ -16,7 +16,7 @@ static void check (bool ok, const juce::String& what)
     fails += ! ok;
 }
 
-static void set (OrlumeTXAudioProcessor& p, const char* id, float v)
+static void set (EburklangTXAudioProcessor& p, const char* id, float v)
 {
     auto* q = p.apvts.getParameter (id);
     q->setValueNotifyingHost (q->convertTo0to1 (v));
@@ -24,7 +24,7 @@ static void set (OrlumeTXAudioProcessor& p, const char* id, float v)
 
 static std::vector<float> run (const std::vector<float>& in, const Values& values, int block, const std::vector<Change>& changes, int* latency = nullptr, double rate = 48000.0)
 {
-    OrlumeTXAudioProcessor p;
+    EburklangTXAudioProcessor p;
     for (auto& v : values) set (p, v.first, v.second);
     p.setPlayConfigDetails (2, 2, rate, block);
     p.prepareToPlay (rate, block);
@@ -84,7 +84,7 @@ static juce::String describe (const juce::String& name, const Swing& s)
 struct Live
 {
     const int block;
-    OrlumeTXAudioProcessor p;
+    EburklangTXAudioProcessor p;
     juce::AudioBuffer<float> b;
     juce::MidiBuffer midi;
     float tone;
@@ -219,7 +219,7 @@ static void trimMoves()
         checkRange (x, 36, 36, "Reset with moves still in the delay");
     }
     {
-        OrlumeTXAudioProcessor source;
+        EburklangTXAudioProcessor source;
         juce::MemoryBlock state;
         set (source, ParamIDs::input, 9.0f); source.followInputTrim(); set (source, ParamIDs::mix, 0.0f); set (source, ParamIDs::redOn, 0.0f);
         source.getStateInformation (state);
@@ -361,7 +361,7 @@ static void reportOnce (bool openWindow)
         void parameterGestureChanged (int, bool starting) override { n += starting; }
     } gestures;
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_VST3);
-    OrlumeTXAudioProcessor p;
+    EburklangTXAudioProcessor p;
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
     set (p, ParamIDs::autoGain, 1);
     p.setPlayConfigDetails (2, 2, 48000.0, 256);
@@ -503,7 +503,7 @@ int main()
 
     std::printf ("Invalid numbers in a saved state\n");
     {
-        OrlumeTXAudioProcessor source;
+        EburklangTXAudioProcessor source;
         juce::MemoryBlock good;
         source.getStateInformation (good);
         std::vector<juce::String> names;
@@ -517,7 +517,7 @@ int main()
                 if (param) param->setAttribute ("value", bad); else xml->setAttribute (name, bad);
                 juce::MemoryBlock damaged;
                 juce::AudioProcessor::copyXmlToBinary (*xml, damaged);
-                OrlumeTXAudioProcessor p;
+                EburklangTXAudioProcessor p;
                 const bool accepted = p.restoreState (damaged.getData(), (int) damaged.getSize());
                 bool ok = accepted && std::isfinite (p.uiScale.load());
                 for (auto* q : p.getParameters())

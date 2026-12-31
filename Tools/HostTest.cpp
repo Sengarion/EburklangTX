@@ -1,6 +1,6 @@
 // Loads the built plugin binaries the way a DAW does and exercises them.
-//   OrlumeHostTest vst3 "<path to Orlume TX.vst3>"
-//   OrlumeHostTest clap "<path to Orlume TX.clap>"
+//   EburklangHostTest vst3 "<path to Eburklang TX.vst3>"
+//   EburklangHostTest clap "<path to Eburklang TX.clap>"
 // Checks: loads, reports I/O and latency, processes audio (finite output, level sane),
 // parameters enumerate, state save -> change -> restore round-trips.
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -24,7 +24,7 @@ static int fails = 0;
 
 struct LatencyCase { int rate, normal; };
 static constexpr LatencyCase latencyCases[] {
-#if ORLUMETX_FEEDBACK_MODE == 4
+#if EBURKLANGTX_FEEDBACK_MODE == 4
     { 44100, 3355 }, { 48000, 3653 }, { 96000, 7236 }, { 192000, 14398 }
 #else
     { 44100, 363 }, { 48000, 389 }, { 96000, 708 }, { 192000, 1342 }
@@ -204,7 +204,7 @@ static int testVst3 (const juce::String& path)
     std::printf ("  name '%s', vendor '%s', version %s, %d in / %d out\n", descs[0]->name.toRawUTF8(),
                  descs[0]->manufacturerName.toRawUTF8(), descs[0]->version.toRawUTF8(),
                  descs[0]->numInputChannels, descs[0]->numOutputChannels);
-    CHECK (descs[0]->version == (capture ? "2.3.3" : ORLUMETX_VERSION), "VST3 version matches build");
+    CHECK (descs[0]->version == (capture ? "2.3.3" : EBURKLANGTX_VERSION), "VST3 version matches build");
     juce::String err;
     auto p = fmt.createInstanceFromDescription (*descs[0], 48000.0, 2048, err);
     CHECK (p != nullptr, "instantiates");
@@ -336,13 +336,13 @@ static int testClap (const char* path)
     if (! fac) return 1;
     auto* d = fac->get_plugin_descriptor (fac, 0);
     std::printf ("  id '%s', name '%s', vendor '%s', version '%s'\n", d->id, d->name, d->vendor, d->version);
-    CHECK (std::string (d->id) == ORLUMETX_PLUGIN_ID, "plugin id");
-    CHECK (d->version && std::string (d->version) == (capture ? "2.3.3" : ORLUMETX_VERSION), "CLAP version matches build");
+    CHECK (std::string (d->id) == EBURKLANGTX_PLUGIN_ID, "plugin id");
+    CHECK (d->version && std::string (d->version) == (capture ? "2.3.3" : EBURKLANGTX_VERSION), "CLAP version matches build");
 
     struct Callbacks { int restarts = 0, changes = 0; bool pending = false; } callbacks;
     clap_host_t host {};
     host.host_data = &callbacks;
-    host.clap_version = CLAP_VERSION; host.name = "OrlumeHostTest"; host.vendor = "test"; host.url = ""; host.version = "1";
+    host.clap_version = CLAP_VERSION; host.name = "EburklangHostTest"; host.vendor = "test"; host.url = ""; host.version = "1";
     host.get_extension = [] (const clap_host_t*, const char* id) -> const void*
     {
         static const clap_host_latency_t latency {
@@ -581,7 +581,7 @@ static int testClap (const char* path)
 
 int main (int argc, char** argv)
 {
-    if (argc < 3) { std::printf ("usage: OrlumeHostTest vst3|clap <path>\n"); return 2; }
+    if (argc < 3) { std::printf ("usage: EburklangHostTest vst3|clap <path>\n"); return 2; }
     if (argc == 5)
     {
         capture = std::string (argv[3]) == "capture";

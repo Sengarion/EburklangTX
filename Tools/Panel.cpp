@@ -1,4 +1,4 @@
-// Draws the plugin's panel to an image without a host. Usage: OrlumePanel out.png|out.jpg [scale, 0.5 .. 3]
+// Draws the plugin's panel to an image without a host. Usage: EburklangPanel out.png|out.jpg [scale, 0.5 .. 3]
 #include "../Source/PluginProcessor.h"
 #include "../Source/PluginEditor.h"
 
@@ -6,7 +6,7 @@ int main (int argc, char** argv)
 {
     if (argc < 2) return 2;
     juce::ScopedJuceInitialiser_GUI init;
-    OrlumeTXAudioProcessor proc;
+    EburklangTXAudioProcessor proc;
     proc.setPlayConfigDetails (2, 2, 48000.0, 512);
     proc.prepareToPlay (48000.0, 512);
     auto set = [&] (const char* id, float v) { auto* p = proc.apvts.getParameter (id); p->setValueNotifyingHost (p->convertTo0to1 (v)); };
