@@ -1,6 +1,6 @@
 #include "PluginEditor.h"
-#if LUSTRE_UI_ASSETS
- #include "LustreUiAssets.h"
+#if ORLUMETX_UI_ASSETS
+ #include "OrlumeUiAssets.h"
 #endif
 
 using namespace juce;
@@ -119,12 +119,12 @@ namespace
 
 UiImages::UiImages()
 {
-   #if LUSTRE_UI_ASSETS
-    for (int i = 0; i < LustreUi::namedResourceListSize; ++i)
+   #if ORLUMETX_UI_ASSETS
+    for (int i = 0; i < OrlumeUi::namedResourceListSize; ++i)
     {
         int size = 0;
-        if (auto* data = LustreUi::getNamedResource (LustreUi::namedResourceList[i], size))
-            sources[File::createFileWithoutCheckingPath (LustreUi::getNamedResourceOriginalFilename (LustreUi::namedResourceList[i]))
+        if (auto* data = OrlumeUi::getNamedResource (OrlumeUi::namedResourceList[i], size))
+            sources[File::createFileWithoutCheckingPath (OrlumeUi::getNamedResourceOriginalFilename (OrlumeUi::namedResourceList[i]))
                         .getFileNameWithoutExtension()] = { data, size };
     }
    #endif
@@ -524,7 +524,7 @@ void CalibrationLabel::paint (Graphics& g)
         g.setColour (kLegend);
         g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (0.5f), 2.0f, 1.0f);
     }
-    const bool neutral = std::abs (value - LustreAudioProcessor::kCalNeutral) < 0.5f;
+    const bool neutral = std::abs (value - OrlumeTXAudioProcessor::kCalNeutral) < 0.5f;
     const Colour c = neutral ? kLegend.withAlpha (hot ? 0.95f : 0.62f) : Colour (0xffffb347).withAlpha (hot ? 1.0f : 0.85f);
     const String text = "0 VU = " + String (roundToInt (value)).replace ("-", String::charToString (0x2212)) + " dBFS";
     auto r = getLocalBounds().toFloat();
@@ -546,7 +546,7 @@ bool CalibrationLabel::keyPressed (const KeyPress& key)
     if (key == KeyPress::returnKey || key == KeyPress::spaceKey) showMenu();
     else if (key == KeyPress::upKey || key == KeyPress::rightKey) set (value + 1);
     else if (key == KeyPress::downKey || key == KeyPress::leftKey) set (value - 1);
-    else if (key == KeyPress::homeKey) set (LustreAudioProcessor::kCalNeutral);
+    else if (key == KeyPress::homeKey) set (OrlumeTXAudioProcessor::kCalNeutral);
     else return false;
     return true;
 }
@@ -557,9 +557,9 @@ void CalibrationLabel::showMenu()
     m.addSectionHeader ("Calibration: input level at 0 VU");
     for (int v = -30; v <= -10; v += 2)
     {
-        const float drive = LustreAudioProcessor::kCalNeutral - (float) v;
+        const float drive = OrlumeTXAudioProcessor::kCalNeutral - (float) v;
         String t = "0 VU = " + String (v) + " dBFS";
-        t << (v == (int) LustreAudioProcessor::kCalNeutral ? "   (neutral)" : "   (" + String (drive > 0 ? "+" : "") + String (roundToInt (drive)) + " dB drive)");
+        t << (v == (int) OrlumeTXAudioProcessor::kCalNeutral ? "   (neutral)" : "   (" + String (drive > 0 ? "+" : "") + String (roundToInt (drive)) + " dB drive)");
         m.addItem (t, true, roundToInt (value) == v, [self = Component::SafePointer<CalibrationLabel> (this), v] { if (self) self->set ((float) v); });
     }
     if (roundToInt (value) % 2 != 0)
@@ -567,7 +567,7 @@ void CalibrationLabel::showMenu()
     m.showMenuAsync (PopupMenu::Options().withTargetComponent (this));
 }
 
-void CalibrationLabel::mouseDoubleClick (const MouseEvent&) { set (LustreAudioProcessor::kCalNeutral); }
+void CalibrationLabel::mouseDoubleClick (const MouseEvent&) { set (OrlumeTXAudioProcessor::kCalNeutral); }
 
 void CalibrationLabel::mouseWheelMove (const MouseEvent&, const MouseWheelDetails& w)
 {
@@ -729,7 +729,7 @@ void LedMeter::paint (Graphics& g)
 }
 
 // =============================================================================
-LustreAudioProcessorEditor::LustreAudioProcessorEditor (LustreAudioProcessor& p)
+OrlumeTXAudioProcessorEditor::OrlumeTXAudioProcessorEditor (OrlumeTXAudioProcessor& p)
     : AudioProcessorEditor (&p), proc (p)
 {
     ++lnf.images->openEditors;
@@ -811,7 +811,7 @@ LustreAudioProcessorEditor::LustreAudioProcessorEditor (LustreAudioProcessor& p)
     startTimerHz (30);
 }
 
-LustreAudioProcessorEditor::~LustreAudioProcessorEditor()
+OrlumeTXAudioProcessorEditor::~OrlumeTXAudioProcessorEditor()
 {
     stopTimer();
     if (resizeSettle > 0) --lnf.images->liveResizes;   // closed mid-resize
@@ -819,7 +819,7 @@ LustreAudioProcessorEditor::~LustreAudioProcessorEditor()
     setLookAndFeel (nullptr);
 }
 
-void LustreAudioProcessorEditor::setupKnob (Slider& s, const char* id, Colour accent, int ticks, bool)
+void OrlumeTXAudioProcessorEditor::setupKnob (Slider& s, const char* id, Colour accent, int ticks, bool)
 {
     s.setTitle (proc.apvts.getParameter (id)->getName (64));
     s.setSliderStyle (Slider::RotaryHorizontalVerticalDrag);
@@ -837,7 +837,7 @@ void LustreAudioProcessorEditor::setupKnob (Slider& s, const char* id, Colour ac
                                            .convertFrom0to1 (proc.apvts.getParameter (id)->getDefaultValue()));
 }
 
-void LustreAudioProcessorEditor::setupButton (ToggleButton& b, Colour anodize, Colour led, const String& legend)
+void OrlumeTXAudioProcessorEditor::setupButton (ToggleButton& b, Colour anodize, Colour led, const String& legend)
 {
     b.getProperties().set ("anodize", anodize.toString());
     b.getProperties().set ("led", led.toString());
@@ -846,17 +846,17 @@ void LustreAudioProcessorEditor::setupButton (ToggleButton& b, Colour anodize, C
     addAndMakeVisible (b);
 }
 
-void LustreAudioProcessorEditor::syncLinked (Slider& from, Slider& to)
+void OrlumeTXAudioProcessorEditor::syncLinked (Slider& from, Slider& to)
 {
     if (syncing || ! linkBtn.getToggleState() || to.getValue() == from.getValue()) return;
     const ScopedValueSetter<bool> guard (syncing, true);
     to.setValue (from.getValue(), sendNotificationSync);
 }
 
-bool LustreAudioProcessorEditor::redOn() const  { return proc.apvts.getRawParameterValue (ParamIDs::redOn)->load() > 0.5f; }
-bool LustreAudioProcessorEditor::blueOn() const { return proc.apvts.getRawParameterValue (ParamIDs::blueOn)->load() > 0.5f; }
+bool OrlumeTXAudioProcessorEditor::redOn() const  { return proc.apvts.getRawParameterValue (ParamIDs::redOn)->load() > 0.5f; }
+bool OrlumeTXAudioProcessorEditor::blueOn() const { return proc.apvts.getRawParameterValue (ParamIDs::blueOn)->load() > 0.5f; }
 
-void LustreAudioProcessorEditor::stepCashmere()
+void OrlumeTXAudioProcessorEditor::stepCashmere()
 {
     const int state = (redOn() ? 1 : 0) | (blueOn() ? 2 : 0);      // 0 off, 1 red, 2 blue, 3 both
     static const int next[4] { 1, 2, 3, 0 };                        // off -> red, red -> blue, blue -> both, both -> off
@@ -874,7 +874,7 @@ void LustreAudioProcessorEditor::stepCashmere()
 }
 
 // CASHMERE IN shows the state (lens red / blue / purple, pushed in and lit when the Cashmere is on).
-void LustreAudioProcessorEditor::updateEnablement()
+void OrlumeTXAudioProcessorEditor::updateEnablement()
 {
     const bool r = redOn(), b = blueOn();
     const int state = (r ? 1 : 0) | (b ? 2 : 0);
@@ -885,7 +885,7 @@ void LustreAudioProcessorEditor::updateEnablement()
     cashmereBtn.repaint();   // only the CASHMERE IN light shows the state; the knobs keep their look
 }
 
-void LustreAudioProcessorEditor::timerCallback()
+void OrlumeTXAudioProcessorEditor::timerCallback()
 {
     if (resizeSettle > 0 && --resizeSettle == 0)   // the drag is over: redraw with images rescaled exactly
     {
@@ -922,12 +922,12 @@ void LustreAudioProcessorEditor::timerCallback()
 }
 
 // -----------------------------------------------------------------------------
-void LustreAudioProcessorEditor::repaintPanel (Rectangle<int> r)
+void OrlumeTXAudioProcessorEditor::repaintPanel (Rectangle<int> r)
 {
     repaint (r.toFloat().transformedBy (AffineTransform::scale (uiScale)).getSmallestIntegerContainer().expanded (1));
 }
 
-void LustreAudioProcessorEditor::resized()
+void OrlumeTXAudioProcessorEditor::resized()
 {
     const float newScale = jlimit (0.3f, 4.0f, (float) getWidth() / (float) kW);
     if (std::abs (newScale - uiScale) > 1.0e-4f && isShowing())
@@ -937,7 +937,7 @@ void LustreAudioProcessorEditor::resized()
     }
     uiScale = newScale;
     proc.uiScale = uiScale;
-    LustreAudioProcessor::lastUiScale() = uiScale;
+    OrlumeTXAudioProcessor::lastUiScale() = uiScale;
     const auto panelTransform = AffineTransform::scale (uiScale);
 
     secInput   = { 46,  62, 160, 344 };
@@ -1005,7 +1005,7 @@ void LustreAudioProcessorEditor::resized()
     g.drawHorizontalLine (0, (float) face.getX(), (float) face.getRight());
 }
 
-void LustreAudioProcessorEditor::paint (Graphics& g)
+void OrlumeTXAudioProcessorEditor::paint (Graphics& g)
 {
     g.addTransform (AffineTransform::scale (uiScale));   // the panel is drawn in its 1100 x 420 units
     if (lnf.images->draw (g, "faceplate", Rectangle<float> (0, 0, (float) kW, (float) kH)))   // rendered panel (ears, slots and screws included)
@@ -1032,13 +1032,13 @@ void LustreAudioProcessorEditor::paint (Graphics& g)
     }
 
     // header
-    engrave (g, "LUSTRE", { 60, 12, 160, 32 }, 25.0f, Justification::centredLeft);
-    engrave (g, "TX", { 176, 14, 40, 30 }, 18.0f, Justification::centredLeft, kRed.brighter (0.15f));
+    engrave (g, "ORLUME", { 60, 12, 160, 32 }, 25.0f, Justification::centredLeft);
+    engrave (g, "TX", { 182, 14, 40, 30 }, 18.0f, Justification::centredLeft, kRed.brighter (0.15f));
     engrave (g, "MASTERING SATURATION", { 230, 16, 210, 26 }, 11.0f, Justification::centredLeft, kLegendDim);
-   #if LUSTRE_PRODUCTION_IDENTITY
-    constexpr auto versionText = "v" LUSTRE_VERSION;
+   #if ORLUMETX_PRODUCTION_IDENTITY
+    constexpr auto versionText = "v" ORLUMETX_VERSION;
    #else
-    constexpr auto versionText = "v" LUSTRE_VERSION " DEV";
+    constexpr auto versionText = "v" ORLUMETX_VERSION " DEV";
    #endif
     engrave (g, versionText, { 437, 16, 90, 26 }, 11.0f, Justification::centredLeft, kLegendDim);
     engrave (g, "OVERSAMPLING", { 790, 16, 120, 26 }, 10.0f, Justification::centredRight, kLegendDim);
@@ -1132,7 +1132,7 @@ void LustreAudioProcessorEditor::paint (Graphics& g)
     minMax (mixKnob, "DRY", "WET");
 }
 
-void LustreAudioProcessorEditor::paintOverChildren (Graphics& g)
+void OrlumeTXAudioProcessorEditor::paintOverChildren (Graphics& g)
 {
     g.addTransform (AffineTransform::scale (uiScale));
     if (! lnf.images->has ("faceplate")) drawVignette (g);   // otherwise it's baked into the cached panel

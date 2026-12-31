@@ -7,7 +7,7 @@
 
 namespace
 {
-using lustre::KneePoint;
+using orlumetx::KneePoint;
 
 // F is monotone with F(0) = 0. The root of y - F(x + g(x-y))
 // lies between 0 and F((1+g)x), including when a biased F crosses y=x.
@@ -41,7 +41,7 @@ struct Checks
                                       0.5, 0.75, 0.95, 1.0, 1.05, 1.5, 2.0, 4.0, 16.0, 128.0 })
                 for (double x : { -magnitude, magnitude })
                 {
-                    const auto result = lustre::solveKneeFeedback (x, gain, eval);
+                    const auto result = orlumetx::solveKneeFeedback (x, gain, eval);
                     const double expected = gain == 0 ? eval (x).value : reference (x, gain, eval);
                     const double error = std::abs (result.value - expected) / (1 + magnitude);
                     worst = std::max (worst, error);

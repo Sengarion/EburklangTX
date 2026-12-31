@@ -18,9 +18,9 @@
 // lows), and the crossing is interpolated on a log scale between steps. kNever = not reached by
 // +12 dBFS. THD = harmonics 2..7 below 20 kHz, re the fundamental.
 //
-// Input meter (LustreAudioProcessorEditor): a background thread runs this whenever the voicing
+// Input meter (OrlumeTXAudioProcessorEditor): a background thread runs this whenever the voicing
 // changes (about 0.1 s of work); the editor reads the latest result.
-namespace lustre
+namespace orlumetx
 {
 
 struct OnsetLevels { float begins, driven; };
@@ -31,7 +31,7 @@ public:
     static constexpr float kNever = 99.0f;
     static constexpr double kBeginsThd = 0.001, kDrivenThd = 0.01;
 
-    SaturationOnset() : juce::Thread ("Lustre saturation onset") { startThread (juce::Thread::Priority::low); }
+    SaturationOnset() : juce::Thread ("Orlume saturation onset") { startThread (juce::Thread::Priority::low); }
     ~SaturationOnset() override { signalThreadShouldExit(); notify(); stopThread (4000); }
 
     // Message thread: work out the levels for this voicing (does nothing if it's the one already asked for).
@@ -182,4 +182,4 @@ private:
     std::atomic<float> resBegins { kNever }, resDriven { kNever };
 };
 
-} // namespace lustre
+} // namespace orlumetx

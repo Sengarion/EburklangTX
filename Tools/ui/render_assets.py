@@ -1,5 +1,5 @@
 """
-Lustre TX: photoreal UI assets, rendered headless with Blender 4.5 (Cycles).
+Orlume TX: photoreal UI assets, rendered headless with Blender 4.5 (Cycles).
 
 Run (from the repo root):
   "$BLENDER" -b --factory-startup --python Tools/ui/render_assets.py -- \

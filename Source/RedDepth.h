@@ -13,7 +13,7 @@
 // Air: loud sound steepens in air because the pressure itself changes the speed of
 // sound, x(t - D x(t)). To second order that adds -(D/2) d/dt (x^2): a 2nd harmonic that rises 6 dB per octave,
 // so there is almost none in the lows, and no net delay that could move the stereo image.
-namespace lustre
+namespace orlumetx
 {
 class RedDepth
 {

@@ -55,12 +55,12 @@ int main (int argc, char** argv)
     for (int amount : {15,26,30})
     for (bool zener : {false,true})
     {
-        lustre::CashmereEngine e;
+        orlumetx::CashmereEngine e;
         e.limit20k = true;
         e.adaa = true;
         e.setBiasMemory (true);
         const double a = amount / 30.0;
-        auto v = lustre::cashmereVoicing (zone & 1, zone & 2, a, a, zener ? 1.0 : 0.0, zener);
+        auto v = orlumetx::cashmereVoicing (zone & 1, zone & 2, a, a, zener ? 1.0 : 0.0, zener);
         if (mode == "reference") { v.feedback = {}; v.shaped = false; }
         else if (mode == "scalar")
         {
@@ -81,7 +81,7 @@ int main (int argc, char** argv)
             for (int c = 0; c < 2; ++c)
             for (int i = 0; i < block; ++i)
             {
-                const double t = 2 * lustre::kPi * (j*block + i) / 48000;
+                const double t = 2 * orlumetx::kPi * (j*block + i) / 48000;
                 const double gain = j < 8 ? 0.15 : j < 20 ? 1.0 : j < 24 ? 3.0 : 0.0;
                 buffer.setSample (c, i, float (gain * (0.42 * sin (100*t) + 0.13 * sin (400*t)
                     + 0.18 * sin (2000*t+c) + 0.16 * sin (2050*t) + 0.08 * sin (7013*t))));

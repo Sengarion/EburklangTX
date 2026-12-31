@@ -1,7 +1,7 @@
 #pragma once
 #include <cmath>
 
-namespace lustre
+namespace orlumetx
 {
 // Exact state transition of RC sections driven by the held knee error.
 // The current sample reads the previous interval's integrated state.

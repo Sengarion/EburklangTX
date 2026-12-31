@@ -18,16 +18,16 @@ inline int feedbackStress (double strength = 0.0, bool dynamic = false)
     {
         const int rate = test.rate;
         const int latency = dynamic ? test.dynamicLatency : test.latency;
-        lustre::CashmereEngine engine;
+        orlumetx::CashmereEngine engine;
         engine.broaderRed = dynamic;
         engine.protectSub = dynamic;
-        const auto apply = [&] (lustre::Voicing v, double r, double b)
+        const auto apply = [&] (orlumetx::Voicing v, double r, double b)
         {
             v.transformerReturn = strength;
-            if (dynamic) v.programReturns = {lustre::nominalReturn (r), lustre::nominalReturn (b)};
+            if (dynamic) v.programReturns = {orlumetx::nominalReturn (r), orlumetx::nominalReturn (b)};
             engine.setVoicing (v);
         };
-        apply (lustre::cashmereVoicing (true, true, 1, 1, 1, false), 1, 1);
+        apply (orlumetx::cashmereVoicing (true, true, 1, 1, 1, false), 1, 1);
         engine.prepare (rate, maxBlock, channels);
         engine.setOversamplingIndex (2, true);
         engine.setAnalysis (true);
@@ -53,7 +53,7 @@ inline int feedbackStress (double strength = 0.0, bool dynamic = false)
                 if (j % 2 == 0) engine.setOversamplingIndex (factors[j/2]);
                 const double red = j % 3 == 1 ? 0.0 : 1.0;
                 const double blue = j % 3 == 0 ? 0.5 : 1.0;
-                apply (lustre::cashmereVoicing ((modes[j]&1) != 0, (modes[j]&2) != 0,
+                apply (orlumetx::cashmereVoicing ((modes[j]&1) != 0, (modes[j]&2) != 0,
                                    red, blue, j % 2 == 0 ? 0.0 : 1.0, j == 2 || j == 5), red, blue);
                 engine.setChannelTolerance (channels == 2 && j % 2 != 0);
                 engine.setBiasMemory (j >= 3);
@@ -68,7 +68,7 @@ inline int feedbackStress (double strength = 0.0, bool dynamic = false)
                     for (int c = 0; c < channels; ++c)
                     for (int i = 0; i < n; ++i)
                     {
-                        const double t = 2 * lustre::kPi * (cursor + i) / rate;
+                        const double t = 2 * orlumetx::kPi * (cursor + i) / rate;
                         const double x = 0.45 * std::sin (73*t + c) + 0.17 * std::sin (400*t)
                                        + 0.2 * std::sin (2000*t - c) + 0.18 * std::sin (2050*t);
                         buffer.setSample (c, i, float ((j % 2 ? 4.0 : 0.25) * x));
@@ -93,7 +93,7 @@ inline int feedbackStress (double strength = 0.0, bool dynamic = false)
                 remaining -= n;
             }
             if (j < 8 && j % 2 && engine.getCurrentPath() !=
-                lustre::CashmereEngine::effectiveIndex (rate, factors[j/2])) return fail ("factor switch");
+                orlumetx::CashmereEngine::effectiveIndex (rate, factors[j/2])) return fail ("factor switch");
         }
         if (peak < 0.1) return fail ("unexpected silence");
         // Allow for the intentional hysteresis leak and the 2.5 Hz DC blocker.

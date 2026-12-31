@@ -3,7 +3,7 @@
 #pragma once
 #include "CashmereEngine.h"
 
-namespace lustre::tables
+namespace orlumetx::tables
 {
 // Red alone and Blue alone: amount 0, 5, ... 30; [amount][harmonics 0 / 0.5 / 1]
 inline const Voicing cashmereRed[7][3] {

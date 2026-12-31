@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <random>
-using namespace lustre;
+using namespace orlumetx;
 int main()
 {
     std::mt19937_64 g (7); std::uniform_real_distribution<double> u (0, 1);

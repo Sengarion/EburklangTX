@@ -2,7 +2,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace lustre
+namespace orlumetx
 {
 // Nominal transformer return, with linear interpolation between Cashmere detents.
 inline double nominalReturn (double amount) noexcept

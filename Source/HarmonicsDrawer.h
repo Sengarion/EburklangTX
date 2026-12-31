@@ -7,10 +7,10 @@
 // ---------------------------------------------------------------------------
 // The Harmonics drawer: a tab at the bottom edge of the panel; clicked, a drawer slides up over the
 // lower part of the panel and shows, live, the spectrum of the clean signal (grey: an exact clean twin
-// of the signal path) and of what Lustre's saturation adds to it (amber: the engine's output minus
+// of the signal path) and of what Orlume's saturation adds to it (amber: the engine's output minus
 // that twin). Both are taken after the input trim and the Cashmere / Zener, before Blend, the
 // output trim and Match, so only what changes the drive moves the picture.
-// While open it asks the processor for the analysis (LustreAudioProcessor::analysisOpen); closed,
+// While open it asks the processor for the analysis (OrlumeTXAudioProcessor::analysisOpen); closed,
 // nothing is computed anywhere.
 //
 // Level: 0 dB = a full-scale sine. Each point is the power in a 1/12-octave band around it (divided
@@ -19,7 +19,7 @@
 class SpectrumView : public juce::Component, private juce::Timer
 {
 public:
-    explicit SpectrumView (LustreAudioProcessor&);
+    explicit SpectrumView (OrlumeTXAudioProcessor&);
     void paint (juce::Graphics&) override;
     void resized() override;
     void setRunning (bool);
@@ -37,7 +37,7 @@ private:
     float xFor (double hz) const;
     float yFor (float db) const;
 
-    LustreAudioProcessor& proc;
+    OrlumeTXAudioProcessor& proc;
     double rate = 0.0;
     int order = 0, size = 0;
     std::unique_ptr<juce::dsp::FFT> fft;
@@ -49,7 +49,7 @@ private:
 class HarmonicsDrawer : public juce::Component, public juce::SettableTooltipClient, private juce::Timer
 {
 public:
-    explicit HarmonicsDrawer (LustreAudioProcessor&);
+    explicit HarmonicsDrawer (OrlumeTXAudioProcessor&);
 
     // The drawer's geometry inside the editor: it is 'panelWidth' wide, centred, and slides up to
     // 'openHeight' above the editor's bottom edge. The tab stays visible when it's closed.
@@ -75,7 +75,7 @@ private:
     juce::Rectangle<int> tabArea() const { return { (getWidth() - kTabW) / 2, 0, kTabW, kTabH }; }
     juce::Rectangle<int> panelArea() const { return getLocalBounds().withTrimmedTop (kTabH); }
 
-    LustreAudioProcessor& proc;
+    OrlumeTXAudioProcessor& proc;
     SpectrumView view;
     float amount = 0.0f, target = 0.0f, from = 0.0f;   // 0 closed .. 1 open
     double animStart = 0.0;

@@ -7,7 +7,7 @@ on:
 permissions:
   contents: read
 env:
-  VERSION: 3.4.1
+  VERSION: 3.4.2
 defaults:
   run:
     shell: bash
@@ -40,7 +40,7 @@ jobs:
       - name: Build
         run: |
           say() { python3 -c "import sys; t=sys.stdin.read()[-9000:]; print('::$1 title=$2::'+t.replace('%','%25').replace('\r','').replace('\n','%0A'))"; }
-          { cmake -S . -B build ${{ matrix.options }} -DCMAKE_BUILD_TYPE=Release -DLUSTRE_BUILD_TOOLS=ON && cmake --build build --config Release --parallel 4; } > build.log 2>&1 && ok=1 || ok=0
+          { cmake -S . -B build ${{ matrix.options }} -DCMAKE_BUILD_TYPE=Release -DORLUMETX_BUILD_TOOLS=ON && cmake --build build --config Release --parallel 4; } > build.log 2>&1 && ok=1 || ok=0
           tail -n 40 build.log
           if [ $ok = 0 ]; then { grep -nE 'error|Error|FAILED|undefined' build.log | cut -c1-300 | head -n 25 || true; echo ---; tail -n 8 build.log | cut -c1-300; } | say error "Build ${{ matrix.name }}"; exit 1; fi
       - name: Test
@@ -52,13 +52,13 @@ jobs:
           if [ $ok = 1 ]; then tail -n 4 test.log | say notice "Tests ${{ matrix.name }}"; else { grep -E 'FAIL|Failed|failed|tests passed|Exception|SEGFAULT' test.log | cut -c1-200 | head -n 40; } | say error "Tests ${{ matrix.name }}"; exit 1; fi
       - name: Draw the panel
         run: |
-          p=$(find build -type f \( -name LustrePanel -o -name LustrePanel.exe \) -path '*artefacts*' | grep -v dSYM | head -n 1)
+          p=$(find build -type f \( -name OrlumePanel -o -name OrlumePanel.exe \) -path '*artefacts*' | grep -v dSYM | head -n 1)
           run=""; if [ "$RUNNER_OS" = Linux ]; then run="xvfb-run -a"; fi
           $run "$p" panel.png
       - name: Pack
         run: |
-          out="Lustre-TX-${{ env.VERSION }}-${{ matrix.name }}"; mkdir "$out"
-          cp -R build/LustreTX_artefacts/Release/VST3/*.vst3 build/LustreTX_artefacts/Release/CLAP/*.clap LICENSE THIRD_PARTY_NOTICES.md "$out"
+          out="OrlumeTX-${{ env.VERSION }}-${{ matrix.name }}"; mkdir "$out"
+          cp -R build/OrlumeTX_artefacts/Release/VST3/*.vst3 build/OrlumeTX_artefacts/Release/CLAP/*.clap LICENSE THIRD_PARTY_NOTICES.md "$out"
           if [ "$RUNNER_OS" = macOS ]; then for p in "$out"/*.vst3 "$out"/*.clap; do codesign --force --deep --sign - "$p"; done; fi
           case "$RUNNER_OS" in
             macOS) ditto -c -k --keepParent "$out" "$out.zip" ;;
@@ -67,13 +67,13 @@ jobs:
           esac
       - name: Test what is in the zip
         run: |
-          z="Lustre-TX-${{ env.VERSION }}-${{ matrix.name }}"; mkdir unpacked
+          z="OrlumeTX-${{ env.VERSION }}-${{ matrix.name }}"; mkdir unpacked
           case "$RUNNER_OS" in macOS) ditto -x -k "$z.zip" unpacked ;; Windows) 7z x -ounpacked "$z.zip" > /dev/null ;; *) unzip -q "$z.zip" -d unpacked ;; esac
-          h=$(find build -type f \( -name LustreHostTest -o -name LustreHostTest.exe \) -path '*artefacts*' | grep -v dSYM | head -n 1)
+          h=$(find build -type f \( -name OrlumeHostTest -o -name OrlumeHostTest.exe \) -path '*artefacts*' | grep -v dSYM | head -n 1)
           run=""; if [ "$RUNNER_OS" = Linux ]; then run="xvfb-run -a"; fi
-          v="unpacked/$z/Lustre TX.vst3"; c="unpacked/$z/Lustre TX.clap"
+          v="unpacked/$z/Orlume TX.vst3"; c="unpacked/$z/Orlume TX.clap"
           case "$RUNNER_OS" in
-            macOS) for p in "$v" "$c"; do codesign --verify --deep --strict "$p"; done; c="$c/Contents/MacOS/Lustre TX" ;;
+            macOS) for p in "$v" "$c"; do codesign --verify --deep --strict "$p"; done; c="$c/Contents/MacOS/Orlume TX" ;;
             Windows) v=$(cygpath -w "$PWD/$v"); c=$(cygpath -w "$PWD/$c") ;;
             *) v="$PWD/$v"; c="$PWD/$c" ;;
           esac
@@ -102,7 +102,7 @@ jobs:
           if [ "$RUNNER_OS" != Windows ]; then tar -xzf cv/*.tar.gz -C cv; fi   # an archive inside the zip
           cd ..
           p=$(find validators/pv -type f \( -name pluginval -o -name pluginval.exe \) | head -n 1); c=$(find validators/cv -type f \( -name clap-validator -o -name clap-validator.exe \) | head -n 1); chmod +x "$p" "$c"
-          z="unpacked/Lustre-TX-${{ env.VERSION }}-${{ matrix.name }}"; v="$PWD/$z/Lustre TX.vst3"; l="$PWD/$z/Lustre TX.clap"
+          z="unpacked/OrlumeTX-${{ env.VERSION }}-${{ matrix.name }}"; v="$PWD/$z/Orlume TX.vst3"; l="$PWD/$z/Orlume TX.clap"
           run=""; if [ "$RUNNER_OS" = Linux ]; then run="xvfb-run -a"; fi
           if [ "$RUNNER_OS" = Windows ]; then v=$(cygpath -w "$v"); l=$(cygpath -w "$l"); fi
           $run "$p" --strictness-level 10 --timeout-ms 300000 --validate "$v" > pv.log 2>&1 && a=0 || a=$?
@@ -112,8 +112,8 @@ jobs:
           [ $a$b = 00 ]
       - uses: actions/upload-artifact@v7
         with:
-          name: Lustre-TX-${{ env.VERSION }}-${{ matrix.name }}
-          path: Lustre-TX-${{ env.VERSION }}-${{ matrix.name }}.zip
+          name: OrlumeTX-${{ env.VERSION }}-${{ matrix.name }}
+          path: OrlumeTX-${{ env.VERSION }}-${{ matrix.name }}.zip
           if-no-files-found: error
 
   # A push to the branch "release" makes a draft release with these zips. The Apple silicon zip is built on a Mac
@@ -136,10 +136,10 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           git clone --depth 1 --branch release "https://github.com/$GITHUB_REPOSITORY" source
-          grep -q "set(LUSTRE_VERSION $VERSION)" source/CMakeLists.txt || { echo "VERSION differs from CMakeLists.txt"; exit 1; }
+          grep -q "set(ORLUMETX_VERSION $VERSION)" source/CMakeLists.txt || { echo "VERSION differs from CMakeLists.txt"; exit 1; }
           cd zips; [ "$(ls ./*.zip | wc -l)" = 5 ]; sha256sum ./*.zip
           case "$(gh release view "v$VERSION" --json isDraft --jq .isDraft 2> /dev/null || echo none)" in
-            none) gh release create "v$VERSION" ./*.zip --draft --target release --title "Lustre TX $VERSION" --notes-file ../source/.github/release_text.md ;;
+            none) gh release create "v$VERSION" ./*.zip --draft --target release --title "Orlume TX $VERSION" --notes-file ../source/.github/release_text.md ;;
             true) gh release upload "v$VERSION" ./*.zip --clobber; gh release edit "v$VERSION" --notes-file ../source/.github/release_text.md ;;
             *) echo "v$VERSION is already published"; exit 1 ;;
           esac
