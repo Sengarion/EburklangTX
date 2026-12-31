@@ -1,8 +1,8 @@
-# Lustre TX
+# Orlume TX
 
 A mastering saturation plugin for macOS, Windows and Linux (VST3 and CLAP), built with [JUCE](https://juce.com). It adds subtle, dense harmonics rather than obvious distortion.
 
-![Lustre TX](docs/screenshot.png)
+![Orlume TX](docs/screenshot.png)
 
 ## What it does
 
@@ -17,15 +17,20 @@ A mastering saturation plugin for macOS, Windows and Linux (VST3 and CLAP), buil
 - **Auto Gain** and **Match** keep the level steady, so you judge the colour and not the volume.
 - **Calibration**, **Blend**, **Mono** and 2x / 4x / 8x **oversampling** (4x by default).
 
-Latency is 3653 samples at 48 kHz (76 ms) and is reported to the host. It is meant for mixing and mastering, not for playing live through it. The wiki explains [why it stays this high](https://github.com/Sengarion/LustreTX/wiki/Oversampling-and-latency#why-the-latency-stays-this-high).
+Latency is 3653 samples at 48 kHz (76 ms) and is reported to the host. It is meant for mixing and mastering, not for playing live through it. The wiki explains [why it stays this high](https://github.com/Sengarion/OrlumeTX/wiki/Oversampling-and-latency#why-the-latency-stays-this-high).
 
 ## Download and install
 
-Ready-made plugins for macOS, Windows and Linux are on the [releases page](https://github.com/Sengarion/LustreTX/releases), with instructions for each system.
+Ready-made plugins for macOS, Windows and Linux are on the [releases page](https://github.com/Sengarion/OrlumeTX/releases), with instructions for each system.
+
+## Formerly Lustre TX
+
+Orlume TX was called Lustre TX before version 3.4.2. It is the same plugin under a new name: projects saved with Lustre TX open with Orlume TX, with
+their settings. Remove the old files when you upgrade. [Details and steps](docs/BRAND_MIGRATION.md).
 
 ## Build
 
-You need CMake 3.22 or later. CMake downloads JUCE 9.0.5 and clap-juce-extensions the first time. The plugins end up in `build/LustreTX_artefacts/Release/VST3` and `.../CLAP`. Nothing is installed automatically.
+You need CMake 3.22 or later. CMake downloads JUCE 9.0.5 and clap-juce-extensions the first time. The plugins end up in `build/OrlumeTX_artefacts/Release/VST3` and `.../CLAP`. Nothing is installed automatically.
 
 **macOS** (11 or later, with Xcode and Ninja):
 
@@ -37,7 +42,7 @@ cmake --build build
 If your host refuses the VST3, sign it again after building, because the build adds a file after signing:
 
 ```bash
-codesign --force --deep --sign - "build/LustreTX_artefacts/Release/VST3/Lustre TX.vst3"
+codesign --force --deep --sign - "build/OrlumeTX_artefacts/Release/VST3/Orlume TX.vst3"
 ```
 
 **Linux** (with Ninja and GCC): the same two commands. The packages JUCE needs on Ubuntu are listed in [build.yml](.github/workflows/build.yml).
@@ -54,7 +59,7 @@ The Intel Mac, Windows (x64 and ARM) and Linux (x64 and ARM) versions are built 
 ### Tests
 
 ```bash
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DLUSTRE_BUILD_TOOLS=ON
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DORLUMETX_BUILD_TOOLS=ON
 cmake --build build
 ctest --test-dir build -j 4
 ```
@@ -69,8 +74,8 @@ The knobs, buttons and panel were rendered with Blender from `Tools/ui/render_as
 
 Copyright (C) 2026 Holtackers Audio
 
-Lustre TX is free software under the [GNU Affero General Public License, version 3](LICENSE). It comes without any warranty. JUCE is used under the same licence. The other libraries and their licences are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Orlume TX is free software under the [GNU Affero General Public License, version 3](LICENSE). It comes without any warranty. JUCE is used under the same licence. The other libraries and their licences are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Trademarks
 
-Lustre TX is an independent project. It is not affiliated with, endorsed by or connected to any other maker of audio equipment or plugins. All trademarks belong to their owners. VST is a registered trademark of Steinberg Media Technologies GmbH.
+Orlume TX is an independent project. It is not affiliated with, endorsed by or connected to any other maker of audio equipment or plugins. All trademarks belong to their owners. VST is a registered trademark of Steinberg Media Technologies GmbH.
