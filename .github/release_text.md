@@ -1,21 +1,21 @@
-Orlume TX is a mastering saturation plugin (VST3 and CLAP) that adds subtle, dense harmonics rather than obvious distortion.
+Eburklang TX is a mastering saturation plugin (VST3 and CLAP) that adds subtle, dense harmonics rather than obvious distortion.
 
-### New in 3.4.2
+### New in 3.4.3
 
-**Lustre TX is now called Orlume TX**, by Holtackers Audio. Only the name changes: the sound, the controls and the latency are the same as in 3.4.1, and hosts see it as the same plugin, so projects saved with Lustre TX open with Orlume TX, with their settings.
+**The plugin is now called Eburklang TX**, by Holtackers Audio. It was Lustre TX up to 3.4.1, and Orlume TX in 3.4.2, which was out for a few hours. Only the name changes: the sound, the controls and the latency are the same as in 3.4.2, and hosts see it as the same plugin, so projects saved with Lustre TX or Orlume TX open with Eburklang TX, with their settings.
 
-**Upgrading:** don't keep both installed. Close your host, delete `Lustre TX.vst3` and `Lustre TX.clap` from the folders below, copy the new files, and let your host scan again. [Details](https://github.com/Sengarion/OrlumeTX/blob/main/docs/BRAND_MIGRATION.md).
+**Upgrading:** don't keep an older one installed. Close your host, delete `Lustre TX.vst3`, `Lustre TX.clap`, `Orlume TX.vst3` and `Orlume TX.clap` (whichever are there, only these four) from the folders below, copy the new files, and let your host scan again. [Details](https://github.com/Sengarion/EburklangTX/blob/main/docs/BRAND_MIGRATION.md).
 
 ### Downloads
 
 | File | For |
 |---|---|
-| `OrlumeTX-3.4.2-macOS-Apple-silicon.zip` | Macs with an M1 chip or newer, macOS 11 or later |
-| `OrlumeTX-3.4.2-macOS-Intel.zip` | Intel Macs, macOS 11 or later |
-| `OrlumeTX-3.4.2-Windows-x64.zip` | Windows 10 and 11, 64-bit |
-| `OrlumeTX-3.4.2-Windows-arm64.zip` | Windows 11 on ARM, for hosts that run natively on ARM (other hosts there need the x64 version) |
-| `OrlumeTX-3.4.2-Linux-x64.zip` | 64-bit PCs with Ubuntu 22.04 or a distribution at least as new (glibc 2.35) |
-| `OrlumeTX-3.4.2-Linux-arm64.zip` | The same for 64-bit ARM |
+| `EburklangTX-3.4.3-macOS-Apple-silicon.zip` | Macs with an M1 chip or newer, macOS 11 or later |
+| `EburklangTX-3.4.3-macOS-Intel.zip` | Intel Macs, macOS 11 or later |
+| `EburklangTX-3.4.3-Windows-x64.zip` | Windows 10 and 11, 64-bit |
+| `EburklangTX-3.4.3-Windows-arm64.zip` | Windows 11 on ARM, for hosts that run natively on ARM (other hosts there need the x64 version) |
+| `EburklangTX-3.4.3-Linux-x64.zip` | 64-bit PCs with Ubuntu 22.04 or a distribution at least as new (glibc 2.35) |
+| `EburklangTX-3.4.3-Linux-arm64.zip` | The same for 64-bit ARM |
 
 ### Install
 
@@ -30,13 +30,13 @@ Unzip, close your host, copy the plugin you want and scan again:
 **macOS:** the plugins are not notarised by Apple, so macOS blocks them at first. If you trust this download, run this once after copying (leave out the one you didn't install):
 
 ```bash
-xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/"Orlume TX.vst3" ~/Library/Audio/Plug-Ins/CLAP/"Orlume TX.clap"
+xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/"Eburklang TX.vst3" ~/Library/Audio/Plug-Ins/CLAP/"Eburklang TX.clap"
 ```
 
 ### Good to know
 
 - Latency is 76 ms at 48 kHz and is reported to the host. It is meant for mixing and mastering, not for playing live through it.
 - The automatic tests pass on all six versions. In a real host it has only been used on macOS so far, so reports from Windows and Linux are welcome.
-- How it works, with the full math: see the [wiki](https://github.com/Sengarion/OrlumeTX/wiki).
+- How it works, with the full math: see the [wiki](https://github.com/Sengarion/EburklangTX/wiki).
 
-Free software under the [GNU Affero General Public License, version 3](https://github.com/Sengarion/OrlumeTX/blob/main/LICENSE), without any warranty.
+Free software under the [GNU Affero General Public License, version 3](https://github.com/Sengarion/EburklangTX/blob/main/LICENSE), without any warranty.
