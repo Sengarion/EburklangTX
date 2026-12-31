@@ -95,6 +95,13 @@ LustreAudioProcessor::LustreAudioProcessor()
     trims.store ({ pInput->load(), pOutput->load() });
     apvts.addParameterListener (ParamIDs::input, this);
     apvts.addParameterListener (ParamIDs::output, this);
+    // JUCE's listener list allocates when it is first called. Make that call here, before any host listens, so that
+    // the audio thread can move Output later. It takes a real change, there and back.
+    auto* out = apvts.getParameter (ParamIDs::output);
+    const float atStart = out->getValue();
+    out->setValueNotifyingHost (atStart < 0.5f ? 1.0f : 0.0f);
+    out->setValueNotifyingHost (atStart);
+    outputThread = nullptr;   // that was no host setting Output
     apvts.getParameter (ParamIDs::input)->addListener (&inputGesture);
     uiImagesKeepAlive = std::make_shared<juce::SharedResourcePointer<UiImages>>();
     startTimerHz (50);   // Auto Gain's link follows host changes of the Input Trim at this rate
@@ -236,6 +243,8 @@ void LustreAudioProcessor::process (juce::AudioBuffer<float>& buffer, bool bypas
 {
     const int n = buffer.getNumSamples();
     if (outputThread.load() == juce::Thread::getCurrentThreadId()) outputThread = nullptr;   // changes from here on are a new call
+    if (outputOwed.exchange (false) && ! restoring.load() && outputBehind()) setOutputToTrim();
+    ++blocksRun;
     if (n == 0 || preparedBlock == 0) return;
     juce::ScopedNoDenormals noDenormals;
     for (int c = getTotalNumInputChannels(); c < buffer.getNumChannels(); ++c) buffer.clear (c, 0, n);
@@ -513,7 +522,7 @@ int LustreAudioProcessor::copyScope (float* clean, float* added, int n) const no
     return scopeStart.load() == start && scopeReserved.load() - first <= kScopeSize ? n : 0;
 }
 
-// Only the timer's own synchronous Output echo is ignored. Host automation on another
+// Only the plugin's own synchronous Output echo is ignored. Host automation on another
 // thread still reaches parameterChanged while setValueNotifyingHost is on the stack.
 struct OutputEcho
 {
@@ -528,6 +537,8 @@ void LustreAudioProcessor::parameterChanged (const juce::String& id, float value
     if (! inputChanged && mirroringOutput.owner == this && std::abs (value - mirroringOutput.value) < 1.0e-4f)
         return;
 
+    const bool byAudio = wrapperType == wrapperType_VST3 && ! juce::MessageManager::existsAndIsCurrentThread();
+    movedByAudio = byAudio;   // before the trims change: the timer looks at both
     const auto thread = juce::Thread::getCurrentThreadId();
     const double now = juce::Time::getMillisecondCounterHiRes();
     bool follow = false;   // Output answers this Input move
@@ -558,26 +569,52 @@ void LustreAudioProcessor::parameterChanged (const juce::String& id, float value
             next.output = value;
     }
     while (! trims.compare_exchange_strong (previous, next));
+    if (follow && byAudio) outputOwed = true;
 }
 
 void LustreAudioProcessor::followInputTrim()
 {
     if (restoring.load() || following) return;
     if (outputThread.load() == juce::Thread::getCurrentThreadId()) outputThread = nullptr;   // as in process()
-    if (std::abs (trims.load().output - pOutput->load()) < 1.0e-4f) return;
+    if (! outputBehind() || movedByAudio.load()) return;   // in this order: movedByAudio is set first
+    reportOutput();
+}
+
+void LustreAudioProcessor::reportOutput()
+{
     const juce::ScopedValueSetter<bool> guard (following, true);
     auto* out = apvts.getParameter (ParamIDs::output);
     out->beginChangeGesture();
-    {
-        const float target = trims.load().output;
-        const juce::ScopedValueSetter<OutputEcho> mirror (mirroringOutput, OutputEcho { this, target });
-        out->setValueNotifyingHost (out->convertTo0to1 (target));
-    }
+    setOutputToTrim();
     out->endChangeGesture();
+}
+
+bool LustreAudioProcessor::outputBehind() const
+{
+    return std::abs (trims.load().output - pOutput->load()) >= 1.0e-4f;
+}
+
+void LustreAudioProcessor::setOutputToTrim()
+{
+    const float target = trims.load().output;
+    const juce::ScopedValueSetter<OutputEcho> mirror (mirroringOutput, OutputEcho { this, target });
+    auto* out = apvts.getParameter (ParamIDs::output);
+    out->setValueNotifyingHost (out->convertTo0to1 (target));
 }
 
 void LustreAudioProcessor::timerCallback()
 {
+    if (movedByAudio.load())   // the next block reports it; step in only if no block comes
+    {
+        const auto blocks = blocksRun.load();
+        const bool running = blocks != blocksSeen, behind = outputBehind();
+        blocksSeen = blocks;
+        if (running && behind) outputOwed = true;   // in case it is still due
+        if (running || ! behind) ticksWaited = 0;
+        if (++ticksWaited >= kTicksToWait && ! restoring.load() && ! following) reportOutput();
+        return;
+    }
+    ticksWaited = 0;
     followInputTrim();
 }
 

@@ -153,7 +153,7 @@ private:
     Wait<double> linkWait, powerWait;
     Wait<float> calWait;
     bool wasLinked = false;   // audio thread: Auto Gain in the previous block
-    // The audio thread consumes one complete trim event. The timer only mirrors Output to the host.
+    // The audio thread consumes one complete trim event. Mirroring Output to the host changes no sound.
     struct Trims { float input, output; };
     static_assert (std::atomic<Trims>::is_always_lock_free);
     std::atomic<Trims> trims { Trims{} };
@@ -171,6 +171,19 @@ private:
         void parameterValueChanged (int, float) override {}
         void parameterGestureChanged (int, bool starting) override { active = starting; }
     } inputGesture;
+    // VST3: when the host moves Input on the audio thread, the same block tells it where Output went. A host with
+    // its own Output lane answers with the lane's value, and in a bounce, which runs faster than real time, a
+    // report from the timer would come at a random moment or too late. The timer and the
+    // window then stay out of it as long as blocks keep coming: their report is a knob gesture, and during one a
+    // host can hold back its own lane. Not for CLAP: its hosts must not be asked for a flush on the audio thread.
+    std::atomic<bool> outputOwed { false };
+    std::atomic<bool> movedByAudio { false };   // VST3: the last trim change came from the audio thread
+    std::atomic<juce::uint32> blocksRun { 0 };
+    static constexpr int kTicksToWait = 25;     // 0.5 s with Output behind and no block
+    juce::uint32 blocksSeen = 0; int ticksWaited = 0;   // timer only
+    bool outputBehind() const;
+    void setOutputToTrim();   // the Output parameter and the host, never the sound
+    void reportOutput();      // the same as a knob gesture, message thread only
     std::atomic<bool> restoring { false };
     juce::CriticalSection stateLock; // state calls only, never the DSP or parameter callbacks
     bool following = false; // message thread only

@@ -1,21 +1,21 @@
 Lustre TX is a mastering saturation plugin (VST3 and CLAP) that adds subtle, dense harmonics rather than obvious distortion.
 
-### New in 3.4.0
+### New in 3.4.1
 
-The sound and the latency are the same as in 3.3.1. This version fixes the level when a host automates **Input** and **Output** together with **Auto Gain** on: the order in which the host sent the two changes could move Output twice, for example 6 dB too loud or too quiet after a 6 dB move. When both change together, the Output you automated now counts.
+The sound and the latency are the same as in 3.4.0. This version fixes a difference between playback and a bounce in the VST3 with **Auto Gain** on: if Input is automated while the Output lane stays flat, the bounce could come out at a different level than playback, and two bounces could differ. The plugin now tells the host about the new Output together with the audio, so the host's own lane counts in both. Tested in REAPER on a Mac; other hosts may handle this differently.
 
-If you automate both trims, still turn Auto Gain off: with it on, Output can follow Input where only Input changes, and a bounce can then differ from playback. With it off, use slow ramps for opposite moves. More in the [wiki](https://github.com/Sengarion/LustreTX/wiki/Controls).
+If you automate both trims, turning Auto Gain off is still the safest setting. Use slow ramps for opposite moves then. More in the [wiki](https://github.com/Sengarion/LustreTX/wiki/Controls).
 
 ### Downloads
 
 | File | For |
 |---|---|
-| `Lustre-TX-3.4.0-macOS-Apple-silicon.zip` | Macs with an M1 chip or newer, macOS 11 or later |
-| `Lustre-TX-3.4.0-macOS-Intel.zip` | Intel Macs, macOS 11 or later |
-| `Lustre-TX-3.4.0-Windows-x64.zip` | Windows 10 and 11, 64-bit |
-| `Lustre-TX-3.4.0-Windows-arm64.zip` | Windows 11 on ARM, for hosts that run natively on ARM (other hosts there need the x64 version) |
-| `Lustre-TX-3.4.0-Linux-x64.zip` | 64-bit PCs with Ubuntu 22.04 or a distribution at least as new (glibc 2.35) |
-| `Lustre-TX-3.4.0-Linux-arm64.zip` | The same for 64-bit ARM |
+| `Lustre-TX-3.4.1-macOS-Apple-silicon.zip` | Macs with an M1 chip or newer, macOS 11 or later |
+| `Lustre-TX-3.4.1-macOS-Intel.zip` | Intel Macs, macOS 11 or later |
+| `Lustre-TX-3.4.1-Windows-x64.zip` | Windows 10 and 11, 64-bit |
+| `Lustre-TX-3.4.1-Windows-arm64.zip` | Windows 11 on ARM, for hosts that run natively on ARM (other hosts there need the x64 version) |
+| `Lustre-TX-3.4.1-Linux-x64.zip` | 64-bit PCs with Ubuntu 22.04 or a distribution at least as new (glibc 2.35) |
+| `Lustre-TX-3.4.1-Linux-arm64.zip` | The same for 64-bit ARM |
 
 ### Install
 

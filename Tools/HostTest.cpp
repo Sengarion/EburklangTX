@@ -73,7 +73,7 @@ static double toneLevel (const float* x, int n)
     return 10.0 * std::log10 (sum / n / 5.0e-5 + 1.0e-30);
 }
 
-// The parameter changes of one VST3 process call, in the given order
+// The parameter changes of one VST3 process call, in the given order, or those the plugin reports back
 struct Vst3Changes final : Steinberg::Vst::IParameterChanges
 {
     struct Queue final : Steinberg::Vst::IParamValueQueue
@@ -85,7 +85,7 @@ struct Vst3Changes final : Steinberg::Vst::IParameterChanges
         Steinberg::Vst::ParamID PLUGIN_API getParameterId() override { return id; }
         Steinberg::int32 PLUGIN_API getPointCount() override { return 1; }
         Steinberg::tresult PLUGIN_API getPoint (Steinberg::int32, Steinberg::int32& offset, Steinberg::Vst::ParamValue& v) override { offset = 0; v = value; return Steinberg::kResultTrue; }
-        Steinberg::tresult PLUGIN_API addPoint (Steinberg::int32, Steinberg::Vst::ParamValue, Steinberg::int32&) override { return Steinberg::kResultFalse; }
+        Steinberg::tresult PLUGIN_API addPoint (Steinberg::int32, Steinberg::Vst::ParamValue v, Steinberg::int32& i) override { i = 0; value = v; return Steinberg::kResultTrue; }
     };
     std::vector<Queue> queues;
     Steinberg::tresult PLUGIN_API queryInterface (const Steinberg::TUID, void** o) override { *o = nullptr; return Steinberg::kNoInterface; }
@@ -93,7 +93,12 @@ struct Vst3Changes final : Steinberg::Vst::IParameterChanges
     Steinberg::uint32 PLUGIN_API release() override { return 1; }
     Steinberg::int32 PLUGIN_API getParameterCount() override { return (Steinberg::int32) queues.size(); }
     Steinberg::Vst::IParamValueQueue* PLUGIN_API getParameterData (Steinberg::int32 i) override { return &queues[(size_t) i]; }
-    Steinberg::Vst::IParamValueQueue* PLUGIN_API addParameterData (const Steinberg::Vst::ParamID&, Steinberg::int32&) override { return nullptr; }
+    Steinberg::Vst::IParamValueQueue* PLUGIN_API addParameterData (const Steinberg::Vst::ParamID& id, Steinberg::int32& i) override
+    {
+        i = (Steinberg::int32) queues.size();
+        queues.emplace_back(); queues.back().id = id;
+        return &queues.back();
+    }
 };
 
 // JUCE's own VST3 host sorts the changes by parameter, so this talks to the plugin directly.
@@ -116,9 +121,11 @@ static void trimOrderVst3 (juce::AudioPluginInstance& p)
         p.prepareToPlay (48000, n);
         juce::AudioBuffer<float> in (2, n), out (2, n);
         for (int c = 0; c < 2; ++c) fillTone (in.getWritePointer (c), n);
-        trimOrder ("VST3", [&] (const TrimChange& change)
+        Vst3Changes reported;   // by the plugin, with the last block
+        auto block = [&] (const TrimChange& change)
         {
             Vst3Changes changes;
+            reported.queues.clear();
             for (auto& c : change)
             {
                 changes.queues.emplace_back();
@@ -134,11 +141,11 @@ static void trimOrderVst3 (juce::AudioPluginInstance& p)
             Vst::ProcessData data;
             data.processMode = Vst::kRealtime; data.symbolicSampleSize = Vst::kSample32; data.numSamples = n;
             data.numInputs = data.numOutputs = 1; data.inputs = &ib; data.outputs = &ob;
-            data.inputParameterChanges = &changes; data.processContext = &context;
+            data.inputParameterChanges = &changes; data.outputParameterChanges = &reported; data.processContext = &context;
             audio->process (data);
             return toneLevel (out.getReadPointer (0), n);
-        },
-        [&] (bool input)   // from the plugin's own saved state: what a project would store
+        };
+        trimOrder ("VST3", block, [&] (bool input)   // from the plugin's own saved state: what a project would store
         {
             juce::MemoryBlock host, state;
             p.getStateInformation (host);
@@ -151,6 +158,36 @@ static void trimOrderVst3 (juce::AudioPluginInstance& p)
                                 if (c->getStringAttribute ("id") == (input ? "input" : "output")) value = c->getDoubleAttribute ("value");
             return value;
         });
+
+        // Only Input is automated. The plugin moves Output and has to say so with the same block: a bounce runs
+        // faster than any timer. A host with a flat Output lane then sends its own value again, and that one counts.
+        // Nothing here runs the message loop, so a report that waits for a timer never arrives.
+        for (bool flatLane : { true, false })
+            for (float in : { 6.0f, -6.0f })
+            {
+                double before = 0, after = 0, told = -999;
+                std::thread ([&]
+                {
+                    block ({ { true, 0.0 } }); block ({ { false, 0.0 } });   // two calls: JUCE passes on no unchanged value
+                    for (int i = 0; i < 20; ++i) before = block ({});
+                    TrimChange next { { true, in } };
+                    for (int i = 0; i < 20; ++i)
+                    {
+                        after = block (next); next.clear();
+                        for (auto& q : reported.queues)
+                            if (q.id == (Vst::ParamID) trim[0]->getParameterID().getLargeIntValue())
+                            {
+                                if (i == 0) told = 36.0 * q.value - 24.0;
+                                if (flatLane) next.push_back ({ false, 0.0 });
+                            }
+                    }
+                }).join();
+                juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
+                const double want = flatLane ? in : 0.0f;
+                CHECK (std::abs (told + in) < 0.01 && std::abs (after - before - want) < 0.1,
+                       ("VST3 only Input to " + juce::String (in, 0) + (flatLane ? ", flat Output lane" : ", no Output lane") + ": Output reported with the block "
+                        + (told < -900 ? juce::String ("never") : juce::String (told, 1)) + ", level " + juce::String (after - before, 2) + " dB, expected " + juce::String (want, 0)).toRawUTF8());
+            }
         p.releaseResources();
     }
     audio->release();

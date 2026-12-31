@@ -349,6 +349,76 @@ static void blendTop()
     }
 }
 
+// VST3: the host moves Input on the audio thread. The next block reports the new Output, so the timer and the
+// plugin's window have to stay out of it, even if they run just between the two: a second report, as a knob gesture, makes hosts hold back
+// their own Output lane. Only when no block follows does the timer report.
+static void reportOnce (bool openWindow)
+{
+    struct Gestures : juce::AudioProcessorParameter::Listener
+    {
+        std::atomic<int> n { 0 };
+        void parameterValueChanged (int, float) override {}
+        void parameterGestureChanged (int, bool starting) override { n += starting; }
+    } gestures;
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_VST3);
+    LustreAudioProcessor p;
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
+    set (p, ParamIDs::autoGain, 1);
+    p.setPlayConfigDetails (2, 2, 48000.0, 256);
+    p.prepareToPlay (48000.0, 256);
+    auto* out = p.apvts.getParameter (ParamIDs::output);
+    out->addListener (&gestures);
+    auto output = [&] { return out->convertFrom0to1 (out->getValue()); };
+
+    std::atomic<bool> done { false };
+    int late = 0;
+    std::thread audio ([&]
+    {
+        juce::AudioBuffer<float> b (2, 256); juce::MidiBuffer midi;
+        for (int i = 0; i < 20; ++i)
+        {
+            const float in = i % 2 ? 3.0f : -3.0f;
+            set (p, ParamIDs::input, in);
+            juce::Thread::sleep (40);   // two timer ticks
+            b.clear(); p.processBlock (b, midi);
+            late += std::abs (output() + in) > 0.01f;
+        }
+        done = true;
+    });
+    while (! done)
+    {
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (10);
+        if (openWindow) p.followInputTrim();   // the Input knob on screen moves too, and asks for it
+    }
+    audio.join();
+    check (gestures.n == 0 && late == 0, juce::String ("VST3") + (openWindow ? ", window open" : "") + ": Output reported by the next block (late " + juce::String (late) + "), otherwise " + juce::String (gestures.n.load()) + " times");
+    if (openWindow) { out->removeListener (&gestures); return; }
+
+    std::thread ([&] { set (p, ParamIDs::input, 6); }).join();
+    juce::MessageManager::getInstance()->runDispatchLoopUntil (1500);
+    check (gestures.n == 1 && std::abs (output() + 6) < 0.01f, "VST3: no block follows, so the timer reports Output once");
+    set (p, ParamIDs::input, -6);
+    juce::MessageManager::getInstance()->runDispatchLoopUntil (200);
+    check (gestures.n == 2 && std::abs (output() - 6) < 0.01f, "VST3: Input moved on the message thread, the timer reports at once");
+
+    // The window's report is still due when the host moves Input with Auto Gain off, and audio keeps running.
+    { juce::AudioBuffer<float> b (2, 256); juce::MidiBuffer midi; b.clear(); p.processBlock (b, midi); }   // nothing left over from above
+    set (p, ParamIDs::input, 0); juce::MessageManager::getInstance()->runDispatchLoopUntil (200);
+    set (p, ParamIDs::input, 6); set (p, ParamIDs::autoGain, 0);
+    std::thread ([&] { set (p, ParamIDs::input, 3); }).join();   // before the timer can run
+    done = false;
+    std::thread host ([&]
+    {
+        juce::AudioBuffer<float> b (2, 256); juce::MidiBuffer midi;
+        for (int i = 0; i < 40; ++i) { b.clear(); p.processBlock (b, midi); juce::Thread::sleep (5); }
+        done = true;
+    });
+    while (! done) juce::MessageManager::getInstance()->runDispatchLoopUntil (10);
+    host.join();
+    check (std::abs (output() + 6) < 0.01f, "VST3: a report that is still due arrives while audio runs (" + juce::String (output(), 1) + " dB)");
+    out->removeListener (&gestures);
+}
+
 int main()
 {
     juce::ScopedJuceInitialiser_GUI init;
@@ -356,6 +426,9 @@ int main()
     trimMoves();
     trimOrder();
     blendTop();
+    std::printf ("Output reported to the host\n");
+    reportOnce (true);
+    reportOnce (false);
     constexpr int at = 48000;
     auto steady = [] (const Swing& s) { return s.lowest > -0.1 && s.highest < 0.1; };
 
