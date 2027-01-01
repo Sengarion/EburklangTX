@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "")
 set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "Universal binary")
-set(EBURKLANGTX_VERSION 3.4.4)
+set(EBURKLANGTX_VERSION 3.4.5)
 # Red comes in earlier on the knob (Source/Voicings.h, redTravel). Off = the later curve of 3.0.1.
 option(EBURKLANGTX_EARLY_RED "Earlier Red knob curve" ON)
 if(NOT EBURKLANGTX_EARLY_RED)

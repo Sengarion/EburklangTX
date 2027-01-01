@@ -10,6 +10,7 @@
 #include <pluginterfaces/vst/ivstparameterchanges.h>
 #include <pluginterfaces/vst/ivstprocesscontext.h>
 #include <functional>
+#include <utility>
 #include <thread>
 #include <cstdio>
 #include <vector>
@@ -326,8 +327,11 @@ struct TimedChange { const char* name; double value; int at; };   // value 0 to 
 struct ClapDriver
 {
     const clap_plugin_t* pl; const clap_plugin_params_t* prm;
-    std::vector<clap_event_param_value_t> list;
     int latency = 0;
+    bool active = true, processing = true;   // as testClap hands the plugin over
+    bool program = false;                    // bass, mids and highs that change in level, left and right apart, instead of a steady tone
+    std::vector<clap_event_param_value_t> list {};
+    std::vector<float> right {};             // the right channel of the last render
 
     clap_param_info_t find (const char* name) const
     {
@@ -346,40 +350,78 @@ struct ClapDriver
         e.value = info.min_value + c.value * (info.max_value - info.min_value);
         list.push_back (e);
     }
-    // Starts the plugin afresh, sets `settings`, lets it settle, then renders n samples of a steady tone in
-    // blocks of the given size with the changes (sorted by time) on the way.
-    std::vector<float> render (const std::vector<TimedChange>& settings, const std::vector<TimedChange>& changes, int n, int block)
+    // Stops only what was started.
+    void stop()
     {
-        const int warm = 32 * 512;
-        pl->stop_processing (pl); pl->deactivate (pl);
+        if (processing) pl->stop_processing (pl);
+        if (active) pl->deactivate (pl);
+        processing = active = false;
+    }
+    std::vector<float> render (const std::vector<TimedChange>& settings, const std::vector<TimedChange>& changes, int n, int block) { return render (settings, changes, n, std::vector<int> { block }); }
+    // Starts the plugin afresh, sets `settings`, lets it settle, then renders n samples in blocks of the given sizes
+    // (repeated in turn) with the changes (sorted by time) on the way. If the plugin doesn't start, reports an error
+    // or gives invalid numbers, that is a failed check, and the result is n zeros.
+    std::vector<float> render (const std::vector<TimedChange>& settings, const std::vector<TimedChange>& changes, int n, const std::vector<int>& blocks)
+    {
+        const int warm = 32 * 512, total = warm + n;
+        right.assign ((size_t) n, 0.0f);
+        auto failed = [&] (const char* why) { stop(); CHECK (false, why); std::fill (right.begin(), right.end(), 0.0f); return std::vector<float> ((size_t) n); };
+        stop();
         list.clear(); for (auto& c : settings) add (c, 0);
         clap_input_events_t events {}; events.ctx = &list;
         events.size = [] (const clap_input_events_t* l) { return (uint32_t) static_cast<const std::vector<clap_event_param_value_t>*> (l->ctx)->size(); };
         events.get = [] (const clap_input_events_t* l, uint32_t i) { return &(*static_cast<const std::vector<clap_event_param_value_t>*> (l->ctx))[i].header; };
         clap_output_events_t oe {}; oe.try_push = [] (const clap_output_events_t*, const clap_event_header_t*) { return true; };
         prm->flush (pl, &events, &oe);
-        if (! pl->activate (pl, 48000.0, 1, 2048) || ! pl->start_processing (pl)) return {};
-        std::vector<float> in ((size_t) (warm + n)), l (in.size()), r (in.size());
-        for (size_t i = 0; i < in.size(); ++i) in[i] = 0.1f * (float) std::cos (juce::MathConstants<double>::twoPi * (double) (i % 32) / 32.0 + 0.1);
+        active = pl->activate (pl, 48000.0, 1, 2048);
+        if (! active) return failed ("CLAP render: the plugin activates");
+        std::vector<float> in[2], out[2];
+        for (size_t c = 0; c < 2; ++c)
+        {
+            in[c].resize ((size_t) total); out[c].resize ((size_t) total);
+            for (int i = 0; i < total; ++i)
+            {
+                auto wave = [i, c] (double cycles) { return std::sin (juce::MathConstants<double>::twoPi * cycles * i / 48000.0 + 0.4 * (double) c); };
+                in[c][(size_t) i] = program ? (float) ((i / 3000 % 3 == 1 ? 0.15 : 0.6) * (0.5 * wave (70) + 0.25 * wave (1700) + 0.15 * wave (6100)))
+                                            : 0.1f * (float) std::cos (juce::MathConstants<double>::twoPi * (double) (i % 32) / 32.0 + 0.1);
+            }
+        }
+        bool ok = true;
         std::thread ([&]   // as in a host: an audio thread of its own
         {
-            for (int at = 0; at < warm + n;)
+            ok = processing = pl->start_processing (pl);
+            size_t turn = 0;
+            for (int at = 0; ok && at < total;)
             {
-                const int k = at < warm ? std::min (512, warm - at) : std::min (block, warm + n - at);
+                const int k = at < warm ? std::min (512, warm - at) : std::min (blocks[turn++ % blocks.size()], total - at);
                 list.clear(); for (auto& c : changes) if (warm + c.at >= at && warm + c.at < at + k) add (c, at - warm);
-                float* i[2] { in.data() + at, in.data() + at }; float* o[2] { l.data() + at, r.data() + at };
+                float* i[2] { in[0].data() + at, in[1].data() + at }; float* o[2] { out[0].data() + at, out[1].data() + at };
                 clap_audio_buffer_t ib {}, ob {}; ib.data32 = i; ob.data32 = o; ib.channel_count = ob.channel_count = 2;
                 clap_process_t pr {}; pr.frames_count = (uint32_t) k; pr.audio_inputs = &ib; pr.audio_outputs = &ob;
                 pr.audio_inputs_count = pr.audio_outputs_count = 1; pr.in_events = &events; pr.out_events = &oe; pr.steady_time = -1;
-                pl->process (pl, &pr);
+                ok = pl->process (pl, &pr) != CLAP_PROCESS_ERROR;
                 at += k;
             }
+            if (processing) pl->stop_processing (pl);
         }).join();
-        return { l.begin() + warm, l.end() };
+        const bool started = std::exchange (processing, false);
+        if (! started) return failed ("CLAP render: processing starts");
+        if (! ok) return failed ("CLAP render: every block is processed");
+        for (auto& c : out) for (float x : c) if (! std::isfinite (x)) return failed ("CLAP render: every sample is a number, left and right");
+        std::copy (out[1].begin() + warm, out[1].end(), right.begin());
+        return { out[0].begin() + warm, out[0].end() };
     }
 };
 
-static void eventTiming (ClapDriver host)
+// Largest difference between two renders, left and right, in dBFS
+static double apart (const std::vector<float>& l, const std::vector<float>& r, const std::vector<float>& l2, const std::vector<float>& r2)
+{
+    double worst = 0;
+    for (size_t i = 0; i < l.size(); ++i) worst = std::max ({ worst, (double) std::abs (l[i] - l2[i]), (double) std::abs (r[i] - r2[i]) });
+    return juce::Decibels::gainToDecibels (worst, -200.0);
+}
+
+static void eventTiming (ClapDriver& host)
 {
     const std::vector<TimedChange> dry { { "Blend", 0, 0 }, { "Auto Gain", 0, 0 }, { "Input Trim", 1.0 / 3, 0 }, { "Output Trim", 2.0 / 3, 0 } };   // 0 dB
     constexpr int n = 8192;
@@ -394,20 +436,61 @@ static void eventTiming (ClapDriver host)
             CHECK (out >= at && out <= at + 1 && in >= at && in <= at + 1, text.toRawUTF8());
         }
 
-    // Several lanes with times of their own, some of them equal: the block size must not matter. Trims, Blend and
-    // Calibration agree to rounding. Red and Drive glide in steps of 8 samples (at 4x) counted from the start of
-    // each piece, which leaves about -85 dBFS while they move.
-    const std::vector<TimedChange> changes { { "Output Trim", 0.5, 3 }, { "Input Trim", 0.45, 3 }, { "Red", 0.9, 130 }, { "Output Trim", 0.7, 131 }, { "Input Trim", 0.3, 777 },
-        { "Drive", 0.8, 1023 }, { "Blend", 0.7, 1024 }, { "Red", 0.2, 1025 }, { "Output Trim", 0.6, 2047 }, { "Input Trim", 0.4, 2049 }, { "Calibration", 0.7, 3001 } };
-    auto wet = dry; wet[0].value = 1; for (auto& c : std::vector<TimedChange> { { "Red On", 1, 0 }, { "Crystal Drive", 1, 0 }, { "Red", 0.5, 0 }, { "Drive", 0.3, 0 }, { "Calibration", 0.5, 0 } }) wet.push_back (c);
-    const auto whole = host.render (wet, changes, n, 2048);
-    for (int block : { 1000, 512, 37 })
+    // Two values for the same sample: the last one counts.
+    for (int at : { 0, 17, 511 })
+        for (double last : { 0.9, 0.4 })
+        {
+            const auto both = host.render (dry, { { "Output Trim", 1.3 - last, at }, { "Output Trim", last, at } }, n, 512); const auto r = host.right;
+            const auto alone = host.render (dry, { { "Output Trim", last, at } }, n, 512);
+            const double d = apart (both, r, alone, host.right);
+            const auto text = "CLAP, two Output values at sample " + juce::String (at) + ": as the last one (" + juce::String (last, 1) + ") alone, difference " + juce::String (d, 1) + " dBFS";
+            CHECK (d <= -200.0 && firstChange (alone) >= at, text.toRawUTF8());
+        }
+
+    // The block size must not matter, for each control alone and for several lanes with times of their own, some of
+    // them equal. With music-like sound and everything on that has a memory,
+    // except Match, which averages once per block.
+    auto wet = dry; wet[0].value = 1;
+    for (auto& c : std::vector<TimedChange> { { "Red On", 1, 0 }, { "Blue On", 1, 0 }, { "Crystal Drive", 1, 0 }, { "Red", 0.5, 0 }, { "Blue", 0.5, 0 }, { "Drive", 0.3, 0 }, { "Calibration", 0.5, 0 },
+                                             { "Bias Memory", 1, 0 }, { "Channel Tolerance", 1, 0 }, { "Depth", 1, 0 }, { "Oversampling", 0.5, 0 } }) wet.push_back (c);
+    std::vector<TimedChange> dense; for (int i = 0; i < 2000; ++i) dense.push_back ({ "Red", (i % 2 ? 26 : 27) / 30.0, 130 + i });   // Red moves in 30 steps
+    const struct { const char* name; std::vector<TimedChange> changes; } lanes[] {
+        { "nothing", {} },
+        { "Red", { { "Red", 0.9, 130 }, { "Red", 0.2, 1025 }, { "Red", 0.7, 1033 } } },
+        { "Red, a change on every sample,", dense },
+        { "Blue", { { "Blue", 0.9, 130 }, { "Blue", 0.2, 1025 } } },
+        { "Drive", { { "Drive", 0.8, 131 }, { "Drive", 0.1, 1023 } } },
+        { "Depth", { { "Depth", 0, 777 }, { "Depth", 1, 3001 } } },
+        { "Bias Memory", { { "Bias Memory", 0, 777 } } },
+        { "Channel Tolerance", { { "Channel Tolerance", 0, 777 } } },
+        { "Oversampling", { { "Oversampling", 0, 777 }, { "Red", 0.9, 1500 } } },
+        { "several", { { "Output Trim", 0.5, 3 }, { "Input Trim", 0.45, 3 }, { "Red", 0.9, 130 }, { "Output Trim", 0.7, 131 }, { "Input Trim", 0.3, 777 }, { "Drive", 0.8, 1023 }, { "Blend", 0.7, 1024 },
+                       { "Red", 0.2, 1025 }, { "Output Trim", 0.6, 2047 }, { "Input Trim", 0.4, 2049 }, { "Calibration", 0.7, 3001 } } } };
+    const struct { const char* name; std::vector<int> sizes; } cuts[] { { "1000", { 1000 } }, { "512", { 512 } }, { "37", { 37 } }, { "irregular", { 1, 300, 7, 64, 511, 129, 2048, 93 } } };
+    host.program = true;
+    for (auto& lane : lanes)
     {
-        const auto other = host.render (wet, changes, n, block);
-        double worst = 0; for (int i = 0; i < n; ++i) worst = std::max (worst, (double) std::abs (whole[(size_t) i] - other[(size_t) i]));
-        const auto text = "CLAP automation in blocks of " + juce::String (block) + " as in 2048: largest difference " + juce::String (juce::Decibels::gainToDecibels (worst, -200.0), 1) + " dBFS";
-        CHECK (worst < 1.0e-4, text.toRawUTF8());
+        const auto whole = host.render (wet, lane.changes, n, 2048); const auto r = host.right;
+        for (auto& cut : cuts)
+        {
+            const auto other = host.render (wet, lane.changes, n, cut.sizes);
+            const double d = apart (whole, r, other, host.right);
+            const auto text = "CLAP, " + juce::String (lane.name) + " moving, blocks of " + cut.name + " as of 2048: largest difference " + juce::String (d, 1) + " dBFS";
+            CHECK (d < -120.0, text.toRawUTF8());
+        }
     }
+    // Changes in quick succession must not make the glide faster: Red from 15 to 27, and to 26 and 27 in turn.
+    {
+        const auto start = host.render (wet, {}, n, 512); auto r = host.right;
+        const auto once = host.render (wet, { { "Red", 0.9, 130 } }, n, 512); const auto r1 = host.right;
+        const double change = apart (start, r, once, r1);
+        const auto often = host.render (wet, dense, n, 512);
+        auto early = [&] (const std::vector<float>& x) { return std::vector<float> (x.begin(), x.begin() + host.latency + 130 + 1500); };
+        const double d = apart (early (once), early (r1), early (often), early (host.right));
+        const auto text = "CLAP, Red changed on every sample glides as fast as with one change: difference " + juce::String (d - change, 1) + " dB re the change itself";
+        CHECK (d - change < -12.0, text.toRawUTF8());
+    }
+    host.program = false;
 
     // Auto Gain on: both trims move in one host block at different samples. The Output Trim must end up where the
     // host put it, as when both arrive at the same sample. Dry, so opposite moves leave the level as it was.
@@ -679,10 +762,10 @@ static int testClap (const char* path)
             prm->get_value (pl, t.id, &v);
             return 36.0 * (v - t.min_value) / (t.max_value - t.min_value) - (input ? 12.0 : 24.0);
         });
-        eventTiming ({ pl, prm, {}, latencyCases[1].normal });
+        ClapDriver driver { pl, prm, latencyCases[1].normal };
+        eventTiming (driver);
+        driver.stop();
     }
-    pl->stop_processing (pl);
-    pl->deactivate (pl);
     pl->destroy (pl);
     entry->deinit();
     return 0;

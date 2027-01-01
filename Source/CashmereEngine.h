@@ -37,7 +37,9 @@
 #include <atomic>
 #include <cmath>
 #include <complex>
+#include <cstring>
 #include <memory>
+#include <utility>
 #include <vector>
 
 namespace eburklangtx
@@ -447,7 +449,8 @@ public:
         for (auto& c : ch) c = Channel{};   // also forces the 20 kHz filter to be re-designed
         cur = target; loopGain = targetLoopGain;
         for (auto& a : air) a.reset();
-        airNow = target.airSeconds;
+        airNow = airFrom = target.airSeconds;
+        stepLeft = 0;
         detector.reset (programTarget());
         stageMix.setCurrentAndTargetValue (stageMixTarget());
         snapOptions();
@@ -480,7 +483,7 @@ public:
         stageMix.setCurrentAndTargetValue (o.stageMix.getCurrentValue());
         detector.adopt (o.detector);
         loopGain = o.loopGain; targetLoopGain = o.targetLoopGain;
-        airNow = o.airNow;
+        airNow = airFrom = o.airNow;
         target = o.target; cur = o.cur; applyVoicingGain = o.applyVoicingGain; limit20k = o.limit20k;
         tolOn = o.tolOn; memOn = o.memOn; memAmt = o.memAmt;
         for (size_t c = 0; c < (size_t) kMaxChannels; ++c)
@@ -566,29 +569,16 @@ public:
         const int n = (int) up.getNumSamples();
         const int nc = juce::jmin ((int) up.getNumChannels(), channels);
 
-        constexpr int kSub = 32;
-        const double fullStep = 1.0 - std::exp (-(double) kSub / (0.03 * osFs)); // ~30 ms glide
-
-        for (int start = 0; start < n; start += kSub)
+        // The settings glide in steps of kSub samples. A step goes on into the next block, so the sound doesn't
+        // depend on the block size. A new target starts a new step at once.
+        bool now = newTarget();
+        for (int start = 0, len = 0; start < n; start += len, stepLeft -= len)
         {
-            const int len = juce::jmin (kSub, n - start);
-            const double a = len == kSub ? fullStep : 1.0 - std::exp (-(double) len / (0.03 * osFs));
-            loopGain += a * (targetLoopGain - loopGain);
-            const bool optionsMoving = glideOptions (a);
-            if (! same (cur, target))
-            {
-                for (int i = 0; i < Voicing::kNum; ++i)
-                    cur[i] += a * (target[i] - cur[i]);
-                updateFilters();
-            }
-            else if (optionsMoving)
-                updateFilters();
-            updateMemoryScales();
+            if (stepLeft == 0 || now) { glideStep(); now = false; }
+            len = juce::jmin (stepLeft, n - start);
             double depth[kSub], mix[kSub], unlift[kSub];
             // Depth: raise Red's input (both channels alike) here and undo it on the residual below.
             double airHalf[kSub];
-            const double airWas = airNow;
-            airNow += a * (target.airSeconds - airNow);
             if (lift != nullptr)
             {
                 const int factor = 2 << osIndex;
@@ -598,7 +588,7 @@ public:
                     const double g = lift[k] + (lift[k+1] - lift[k]) * ((start + i) % factor + 1) / factor;
                     unlift[i] = 1.0 / g;
                     const double share = airShare[k] + (airShare[k+1] - airShare[k]) * ((start + i) % factor + 1) / factor;
-                    airHalf[i] = 0.5 * share * (airWas + (airNow - airWas) * (i + 1) / len);
+                    airHalf[i] = 0.5 * share * airAt (kSub - stepLeft + i + 1);
                     for (int c = 0; c < nc; ++c)
                     {
                         auto& v = up.getChannelPointer ((size_t) c)[start + i];
@@ -758,6 +748,40 @@ private:
         for (size_t c = 0; c < (size_t) kMaxChannels; ++c)
             for (int j = 0; j < 4; ++j) ch[c].tol[j] = tolTarget (c, j);
         memAmt = memOn ? 1.0 : 0.0;
+    }
+    static constexpr int kSub = 32;
+    int stepLeft = 0;              // samples left of the current glide step
+    double airFrom = 0;            // airNow is reached at the end of the step, in a straight line from here
+    double airAt (int i) const noexcept { return airFrom + (airNow - airFrom) * i / kSub; }
+    std::array<double, Voicing::kNum + 4> seenTarget {};
+    // True if anything that glides in steps has a new target since the last call.
+    bool newTarget() noexcept
+    {
+        std::array<double, Voicing::kNum + 4> t;
+        for (int i = 0; i < Voicing::kNum; ++i) t[(size_t) i] = target[i];
+        t[Voicing::kNum] = target.airSeconds; t[Voicing::kNum + 1] = targetLoopGain;
+        t[Voicing::kNum + 2] = tolOn ? 1 : 0; t[Voicing::kNum + 3] = memOn ? 1 : 0;
+        return std::memcmp (std::exchange (seenTarget, t).data(), t.data(), sizeof (t)) != 0;
+    }
+    // Moves everything on to where it is kSub samples from now (time constant 30 ms). The last step has already gone
+    // stepLeft samples ahead, so that changes in quick succession don't speed up the glide.
+    void glideStep() noexcept
+    {
+        const double a = 1.0 - std::exp (-(double) (kSub - stepLeft) / (0.03 * osFs));
+        airFrom = airAt (kSub - stepLeft);
+        airNow += a * (target.airSeconds - airNow);
+        loopGain += a * (targetLoopGain - loopGain);
+        const bool optionsMoving = glideOptions (a);
+        if (! same (cur, target))
+        {
+            for (int i = 0; i < Voicing::kNum; ++i)
+                cur[i] += a * (target[i] - cur[i]);
+            updateFilters();
+        }
+        else if (optionsMoving)
+            updateFilters();
+        updateMemoryScales();
+        stepLeft = kSub;
     }
     // glides the options towards their targets; true while they're still moving
     bool glideOptions (double a) noexcept
