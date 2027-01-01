@@ -216,7 +216,13 @@ private:
     // square root of their ratio (within +-12 dB, held while the input is near silence).
     struct KWeight { eburklangtx::Biquad shelf, hpf; float process (float x) noexcept { return (float) hpf.process (shelf.process (x)); } };
     std::array<KWeight, 2> kIn, kOut;
-    double loudIn = 0.0, loudOut = 0.0, loudGain = 1.0;
+    std::vector<double> inPower;              // the input's power that belongs to the sound coming out, per sample (preparedBlock)
+    double loudIn = 0.0, loudOut = 0.0;       // the averages
+    double stepIn = 0.0, stepOut = 0.0;       // power so far in this step
+    double loudFrom = 1.0, loudGain = 1.0;    // the gain glides from one to the other during a step
+    double loudShare = 0.0;                   // what one step counts in the averages
+    int loudStep = 1, stepDone = 0;           // samples
+    void resetMatch();
     juce::SmoothedValue<float> loudAmount;   // 0..1, fades the correction in and out
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (EburklangTXAudioProcessor)

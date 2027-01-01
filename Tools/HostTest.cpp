@@ -1,6 +1,7 @@
 // Loads the built plugin binaries the way a DAW does and exercises them.
 //   EburklangHostTest vst3 "<path to Eburklang TX.vst3>"
 //   EburklangHostTest clap "<path to Eburklang TX.clap>"
+//   EburklangHostTest match "<path to Eburklang TX.clap>" [rate]    only: Loudness Match at any block size
 // Checks: loads, reports I/O and latency, processes audio (finite output, level sane),
 // parameters enumerate, state save -> change -> restore round-trips.
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -9,6 +10,7 @@
 #include <pluginterfaces/vst/ivstcomponent.h>
 #include <pluginterfaces/vst/ivstparameterchanges.h>
 #include <pluginterfaces/vst/ivstprocesscontext.h>
+#include <array>
 #include <functional>
 #include <utility>
 #include <thread>
@@ -20,6 +22,7 @@
 // separate host processes so their matching IDs cannot affect discovery.
 static juce::File fixture;
 static bool capture = false;
+static int matchRate = 0;   // only the Match test, at this rate
 static int fails = 0;
 #define CHECK(c, msg) do { if (c) std::printf ("  ok    %s\n", msg); else { std::printf ("  FAIL  %s\n", msg); ++fails; } } while (0)
 
@@ -324,6 +327,7 @@ static int testVst3 (const juce::String& path)
 // CLAP events carry the sample they belong to. A change must be heard from that sample on: not earlier, not at
 // the start of the block, and at the same place whatever block size the host uses.
 struct TimedChange { const char* name; double value; int at; };   // value 0 to 1 of the range, sample from the start
+using Stereo = std::array<std::vector<float>, 2>;
 struct ClapDriver
 {
     const clap_plugin_t* pl; const clap_plugin_params_t* prm;
@@ -358,14 +362,14 @@ struct ClapDriver
         processing = active = false;
     }
     std::vector<float> render (const std::vector<TimedChange>& settings, const std::vector<TimedChange>& changes, int n, int block) { return render (settings, changes, n, std::vector<int> { block }); }
-    // Starts the plugin afresh, sets `settings`, lets it settle, then renders n samples in blocks of the given sizes
-    // (repeated in turn) with the changes (sorted by time) on the way. If the plugin doesn't start, reports an error
-    // or gives invalid numbers, that is a failed check, and the result is n zeros.
-    std::vector<float> render (const std::vector<TimedChange>& settings, const std::vector<TimedChange>& changes, int n, const std::vector<int>& blocks)
+    // Starts the plugin afresh at `rate`, sets `settings` and plays `in` into `out`: in blocks of 512 up to `warm`, then in
+    // blocks of the given sizes (repeated in turn), with the changes (sorted by time). If the plugin doesn't start,
+    // reports an error or gives invalid numbers, that is a failed check, and the result is zeros.
+    void play (double rate, const std::vector<TimedChange>& settings, const std::vector<TimedChange>& changes, const Stereo& in, Stereo& out, int warm, const std::vector<int>& blocks)
     {
-        const int warm = 32 * 512, total = warm + n;
-        right.assign ((size_t) n, 0.0f);
-        auto failed = [&] (const char* why) { stop(); CHECK (false, why); std::fill (right.begin(), right.end(), 0.0f); return std::vector<float> ((size_t) n); };
+        const int total = (int) in[0].size();
+        for (auto& c : out) c.assign ((size_t) total, 0.0f);
+        auto failed = [&] (const char* why) { stop(); CHECK (false, why); for (auto& c : out) std::fill (c.begin(), c.end(), 0.0f); };
         stop();
         list.clear(); for (auto& c : settings) add (c, 0);
         clap_input_events_t events {}; events.ctx = &list;
@@ -373,29 +377,18 @@ struct ClapDriver
         events.get = [] (const clap_input_events_t* l, uint32_t i) { return &(*static_cast<const std::vector<clap_event_param_value_t>*> (l->ctx))[i].header; };
         clap_output_events_t oe {}; oe.try_push = [] (const clap_output_events_t*, const clap_event_header_t*) { return true; };
         prm->flush (pl, &events, &oe);
-        active = pl->activate (pl, 48000.0, 1, 2048);
+        active = pl->activate (pl, rate, 1, 2048);
         if (! active) return failed ("CLAP render: the plugin activates");
-        std::vector<float> in[2], out[2];
-        for (size_t c = 0; c < 2; ++c)
-        {
-            in[c].resize ((size_t) total); out[c].resize ((size_t) total);
-            for (int i = 0; i < total; ++i)
-            {
-                auto wave = [i, c] (double cycles) { return std::sin (juce::MathConstants<double>::twoPi * cycles * i / 48000.0 + 0.4 * (double) c); };
-                in[c][(size_t) i] = program ? (float) ((i / 3000 % 3 == 1 ? 0.15 : 0.6) * (0.5 * wave (70) + 0.25 * wave (1700) + 0.15 * wave (6100)))
-                                            : 0.1f * (float) std::cos (juce::MathConstants<double>::twoPi * (double) (i % 32) / 32.0 + 0.1);
-            }
-        }
         bool ok = true;
         std::thread ([&]   // as in a host: an audio thread of its own
         {
             ok = processing = pl->start_processing (pl);
-            size_t turn = 0;
+            size_t turn = 0, next = 0;
             for (int at = 0; ok && at < total;)
             {
                 const int k = at < warm ? std::min (512, warm - at) : std::min (blocks[turn++ % blocks.size()], total - at);
-                list.clear(); for (auto& c : changes) if (warm + c.at >= at && warm + c.at < at + k) add (c, at - warm);
-                float* i[2] { in[0].data() + at, in[1].data() + at }; float* o[2] { out[0].data() + at, out[1].data() + at };
+                list.clear(); for (; next < changes.size() && changes[next].at < at + k; ++next) add (changes[next], at);
+                float* i[2] { const_cast<float*> (in[0].data()) + at, const_cast<float*> (in[1].data()) + at }; float* o[2] { out[0].data() + at, out[1].data() + at };
                 clap_audio_buffer_t ib {}, ob {}; ib.data32 = i; ob.data32 = o; ib.channel_count = ob.channel_count = 2;
                 clap_process_t pr {}; pr.frames_count = (uint32_t) k; pr.audio_inputs = &ib; pr.audio_outputs = &ob;
                 pr.audio_inputs_count = pr.audio_outputs_count = 1; pr.in_events = &events; pr.out_events = &oe; pr.steady_time = -1;
@@ -408,8 +401,28 @@ struct ClapDriver
         if (! started) return failed ("CLAP render: processing starts");
         if (! ok) return failed ("CLAP render: every block is processed");
         for (auto& c : out) for (float x : c) if (! std::isfinite (x)) return failed ("CLAP render: every sample is a number, left and right");
-        std::copy (out[1].begin() + warm, out[1].end(), right.begin());
+    }
+    // Sets `settings`, lets the plugin settle, then renders n samples in blocks of the given sizes, with the changes on the way.
+    std::vector<float> render (const std::vector<TimedChange>& settings, std::vector<TimedChange> changes, int n, const std::vector<int>& blocks)
+    {
+        const int warm = 32 * 512, total = warm + n;
+        for (auto& c : changes) c.at += warm;
+        Stereo in, out;
+        for (size_t c = 0; c < 2; ++c)
+        {
+            in[c].resize ((size_t) total);
+            for (int i = 0; i < total; ++i)
+                in[c][(size_t) i] = program ? (float) ((i / 3000 % 3 == 1 ? 0.15 : 0.6) * music (i / 48000.0, c))
+                                            : 0.1f * (float) std::cos (juce::MathConstants<double>::twoPi * (double) (i % 32) / 32.0 + 0.1);
+        }
+        play (48000.0, settings, changes, in, out, warm, blocks);
+        right.assign (out[1].begin() + warm, out[1].end());
         return { out[0].begin() + warm, out[0].end() };
+    }
+    static double music (double seconds, size_t channel)
+    {
+        auto wave = [&] (double hz) { return std::sin (juce::MathConstants<double>::twoPi * hz * seconds + 0.4 * (double) channel); };
+        return 0.5 * wave (70) + 0.25 * wave (1700) + 0.15 * wave (6100);
     }
 };
 
@@ -448,8 +461,7 @@ static void eventTiming (ClapDriver& host)
         }
 
     // The block size must not matter, for each control alone and for several lanes with times of their own, some of
-    // them equal. With music-like sound and everything on that has a memory,
-    // except Match, which averages once per block.
+    // them equal. With music-like sound and everything on that has a memory; Match has a test of its own (matchBlocks).
     auto wet = dry; wet[0].value = 1;
     for (auto& c : std::vector<TimedChange> { { "Red On", 1, 0 }, { "Blue On", 1, 0 }, { "Crystal Drive", 1, 0 }, { "Red", 0.5, 0 }, { "Blue", 0.5, 0 }, { "Drive", 0.3, 0 }, { "Calibration", 0.5, 0 },
                                              { "Bias Memory", 1, 0 }, { "Channel Tolerance", 1, 0 }, { "Depth", 1, 0 }, { "Oversampling", 0.5, 0 } }) wet.push_back (c);
@@ -511,6 +523,56 @@ static void eventTiming (ClapDriver& host)
         }
 }
 
+// Loudness Match must not depend on the block size: the same sound with the same changes at the same samples,
+// played from the start in blocks of any size. Peak difference, and the RMS of the difference re the sound.
+static void matchBlocks (ClapDriver& host, int rate)
+{
+    auto at = [rate] (double seconds) { return (int) (seconds * rate) + 130; };
+    // Everything on that has a memory, and Match with work to do: it has to undo the trims
+    const std::vector<TimedChange> settings { { "Red On", 1, 0 }, { "Blue On", 1, 0 }, { "Crystal Drive", 1, 0 }, { "Red", 0.5, 0 }, { "Blue", 0.5, 0 }, { "Drive", 0.3, 0 }, { "Calibration", 0.5, 0 }, { "Blend", 1, 0 },
+        { "Bias Memory", 1, 0 }, { "Channel Tolerance", 1, 0 }, { "Depth", 1, 0 }, { "Oversampling", 0.5, 0 }, { "Auto Gain", 0, 0 }, { "Input Trim", 0.45, 0 }, { "Output Trim", 0.6, 0 } };
+    auto several = [&] (double start)
+    {
+        const int s = at (start);
+        return std::vector<TimedChange> { { "Output Trim", 0.5, s }, { "Input Trim", 0.45, s }, { "Red", 0.9, s + 130 }, { "Output Trim", 0.7, s + 131 }, { "Input Trim", 0.3, s + 777 }, { "Drive", 0.8, s + 1023 },
+            { "Blend", 0.7, s + 1024 }, { "Red", 0.2, s + 1025 }, { "Output Trim", 0.6, s + 2047 }, { "Input Trim", 0.4, s + 2049 }, { "Calibration", 0.7, s + 3001 } };
+    };
+    auto level = [] (double t) { return std::fmod (t, 0.1875) >= 0.0625 && std::fmod (t, 0.1875) < 0.125 ? 0.15 : 0.6; };
+    const struct { const char* name; double seconds, from; std::vector<TimedChange> changes; std::function<double (double)> level; } cases[] {   // compared from `from` on
+        { "from the start, nothing moving", 1.0, 0, {}, level },
+        { "several controls after 0.35 s", 0.6, 0.35, several (0.35), level },
+        { "several controls after 5 s", 5.3, 5.0, several (5.0), level },
+        { "sudden level changes", 2.5, 0, {}, [] (double t) { return t < 0.7 ? 0.05 : t < 1.3 ? 0.9 : t < 1.9 ? 0.02 : 0.6; } },
+        { "silence and back", 3.0, 0, {}, [] (double t) { return t < 0.5 ? 0.3 : t < 2.0 ? 0.0 : 0.6; } },
+        { "Match switched on", 1.2, 0, { { "Loudness Match", 0, 0 }, { "Loudness Match", 1, at (0.5) } }, level } };
+    const struct { const char* name; std::vector<int> sizes; } cuts[] { { "37", { 37 } }, { "512", { 512 } }, { "1000", { 1000 } }, { "irregular", { 1, 300, 7, 64, 511, 129, 2048, 93 } } };
+    for (bool match : { false, true })
+        for (auto& c : cases)
+        {
+            if (! match && std::strcmp (c.name, "Match switched on") == 0) continue;
+            auto set = settings; set.push_back ({ "Loudness Match", match ? 1.0 : 0.0, 0 });
+            Stereo in, whole, cut;
+            for (size_t ch = 0; ch < 2; ++ch)
+                for (int i = 0; i < (int) (c.seconds * rate); ++i)
+                    in[ch].push_back ((float) (c.level ((double) i / rate) * ClapDriver::music ((double) i / rate, ch)));
+            host.play (rate, set, c.changes, in, whole, 0, { 2048 });
+            for (auto& pattern : cuts)
+            {
+                host.play (rate, set, c.changes, in, cut, 0, pattern.sizes);
+                double peak = 0, diff = 0, sound = 0;
+                for (size_t ch = 0; ch < 2; ++ch)
+                    for (size_t i = (size_t) (c.from * rate); i < in[0].size(); ++i)
+                    {
+                        const double d = (double) cut[ch][i] - whole[ch][i];
+                        peak = std::max (peak, std::abs (d)); diff += d * d; sound += (double) whole[ch][i] * whole[ch][i];
+                    }
+                const double db = juce::Decibels::gainToDecibels (peak, -200.0), rms = 10 * std::log10 (diff / std::max (sound, 1.0e-30) + 1.0e-20);
+                const auto text = "Match " + juce::String (match ? "on, " : "off, ") + juce::String (rate) + " Hz, " + c.name + ", blocks of " + pattern.name + " as of 2048: peak " + juce::String (db, 1) + " dBFS, RMS " + juce::String (rms, 1) + " dB re the sound";
+                CHECK (sound > 0 && db < -120.0 && rms < -120.0, text.toRawUTF8());
+            }
+        }
+}
+
 static int testClap (const char* path)
 {
     static juce::DynamicLibrary lib;   // stays loaded until the end
@@ -557,6 +619,16 @@ static int testClap (const char* path)
     if (lat) std::printf ("  latency %u samples\n", lat->get (pl));
     auto* prm = (const clap_plugin_params_t*) pl->get_extension (pl, CLAP_EXT_PARAMS);
     CHECK (prm && prm->count (pl) == 18, "expected CLAP parameter count");
+
+    if (matchRate > 0)
+    {
+        ClapDriver driver { pl, prm };
+        matchBlocks (driver, matchRate);
+        driver.stop();
+        pl->destroy (pl);
+        entry->deinit();
+        return 0;
+    }
 
     std::vector<float> inL (2048), inR (2048), outL (2048), outR (2048);
     float* ins[2] { inL.data(), inR.data() }; float* outs[2] { outL.data(), outR.data() };
@@ -780,7 +852,12 @@ int main (int argc, char** argv)
         if (!capture && std::string (argv[3]) != "recall") return 2;
         fixture = juce::File::getCurrentWorkingDirectory().getChildFile (argv[4]);
     }
-    const std::string kind = argv[1];
+    std::string kind = argv[1];
+    if (kind == "match")
+    {
+        matchRate = argc > 3 ? std::atoi (argv[3]) : 48000;
+        kind = "clap";
+    }
     std::printf ("== %s: %s\n", kind.c_str(), argv[2]);
     if (kind != "vst3" && kind != "clap") return 2;
     const int result = kind == "vst3" ? testVst3 (argv[2]) : testClap (argv[2]);

@@ -158,7 +158,10 @@ void EburklangTXAudioProcessor::prepareToPlay (double sampleRate, int samplesPer
                 f.hpf.setCoeffs ((1 + cw) / 2, -(1 + cw), (1 + cw) / 2, 1 + al, -2 * cw, 1 - al);
                 f.hpf.reset();
             }
-        loudIn = loudOut = 0.0; loudGain = 1.0;
+        loudStep = juce::jmax (1, juce::roundToInt (0.005 * sampleRate));
+        loudShare = 1.0 - std::exp (-(double) loudStep / (3.0 * sampleRate));
+        inPower.assign ((size_t) preparedBlock, 0.0);
+        resetMatch();
         loudAmount.reset (sampleRate, 0.2);
         loudAmount.setCurrentAndTargetValue (pLoud->load() > 0.5f ? 1.0f : 0.0f);
     }
@@ -218,6 +221,13 @@ void EburklangTXAudioProcessor::initialiseRamps()
     monoAmount.setCurrentAndTargetValue (pMono->load() > 0.5f ? 1.0f : 0.0f);
 }
 
+void EburklangTXAudioProcessor::resetMatch()
+{
+    loudIn = loudOut = stepIn = stepOut = 0.0;
+    loudFrom = loudGain = 1.0;
+    stepDone = 0;
+}
+
 void EburklangTXAudioProcessor::reset()
 {
     if (preparedBlock == 0) return;
@@ -233,8 +243,7 @@ void EburklangTXAudioProcessor::reset()
             f.shelf.reset();
             f.hpf.reset();
         }
-    loudIn = loudOut = 0.0;
-    loudGain = 1.0;
+    resetMatch();
     loudAmount.setCurrentAndTargetValue (pLoud->load() > 0.5f ? 1.0f : 0.0f);
     initialiseRamps();
 }
@@ -376,7 +385,6 @@ void EburklangTXAudioProcessor::processActive (juce::AudioBuffer<float>& buffer)
 
     // Loudness Match, input side: K-weighted power of what comes in (before the trim), delayed like the
     // sound. Otherwise a loud start counts before it is heard and comes out up to 12 dB too loud.
-    double pIn = 0.0;
     for (int i = 0; i < n; ++i)
     {
         double power = 0.0;
@@ -385,7 +393,7 @@ void EburklangTXAudioProcessor::processActive (juce::AudioBuffer<float>& buffer)
             const double v = kIn[(size_t) c].process (buffer.getReadPointer (c)[i]);
             power += v * v;
         }
-        pIn += powerWait.process (power);
+        inPower[(size_t) i] = powerWait.process (power);
     }
 
     // Input trim (+ input LED metering after the trim)
@@ -479,30 +487,32 @@ void EburklangTXAudioProcessor::processActive (juce::AudioBuffer<float>& buffer)
         for (int c = 0; c < numCh; ++c) buffer.getWritePointer (c)[i] *= g;
     }
 
-    // Loudness Match, output side: K-weighted power of the mix before the correction, both averaged
-    // over ~3 s (per block); the correction moves linearly across the block
+    // Loudness Match, output side: K-weighted power of the mix before the correction, both averaged over ~3 s.
+    // This runs in steps of its own (5 ms), which go on from block to block: each step gives the gain the next
+    // one glides to. So neither the host's block size nor a CLAP event in the middle of a block matters.
     {
-        double pOut = 0.0;
-        for (int c = 0; c < numCh; ++c)
-        {
-            const float* y = buffer.getReadPointer (c);
-            for (int i = 0; i < n; ++i) { const double v = kOut[(size_t) c].process (y[i]); pOut += v * v; }
-        }
-        const double a = 1.0 - std::exp (-(double) n / (3.0 * getSampleRate()));
-        loudIn  += a * (pIn / n - loudIn);
-        loudOut += a * (pOut / n - loudOut);
-        const double prev = loudGain;
-        if (loudIn > 1.0e-8 && loudOut > 1.0e-12)   // hold while the input is near silence (about -80 LUFS)
-            loudGain = juce::jlimit (0.25, 4.0, std::sqrt (loudIn / loudOut));
         loudAmount.setTargetValue (pLoud->load() > 0.5f ? 1.0f : 0.0f);
-        if (loudAmount.isSmoothing() || loudAmount.getTargetValue() > 0.0f)
-            for (int i = 0; i < n; ++i)
+        const bool heard = loudAmount.isSmoothing() || loudAmount.getTargetValue() > 0.0f;
+        for (int i = 0; i < n; ++i)
+        {
+            stepIn += inPower[(size_t) i];
+            for (int c = 0; c < numCh; ++c) { const double v = kOut[(size_t) c].process (buffer.getReadPointer (c)[i]); stepOut += v * v; }
+            ++stepDone;
+            if (heard)
             {
-                const double g = 1.0 + loudAmount.getNextValue() * (prev + (loudGain - prev) * (i + 1) / n - 1.0);
+                const double g = 1.0 + loudAmount.getNextValue() * (loudFrom + (loudGain - loudFrom) * stepDone / loudStep - 1.0);
                 for (int c = 0; c < numCh; ++c) buffer.getWritePointer (c)[i] *= (float) g;
             }
-        else
-            loudAmount.skip (n);
+            if (stepDone < loudStep) continue;
+            loudIn  += loudShare * (stepIn / loudStep - loudIn);
+            loudOut += loudShare * (stepOut / loudStep - loudOut);
+            loudFrom = loudGain;
+            if (loudIn > 1.0e-8 && loudOut > 1.0e-12)   // hold while the input is near silence (about -80 LUFS)
+                loudGain = juce::jlimit (0.25, 4.0, std::sqrt (loudIn / loudOut));
+            stepIn = stepOut = 0.0;
+            stepDone = 0;
+        }
+        if (! heard) loudAmount.skip (n);
     }
 
     for (int c = 0; c < juce::jmin (2, numCh); ++c)
