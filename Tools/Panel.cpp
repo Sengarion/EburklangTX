@@ -37,6 +37,13 @@ static std::vector<juce::Rectangle<int>> controls (juce::AudioProcessorEditor& e
     return r;
 }
 
+// The drawer's tab in the window
+static juce::Rectangle<int> tabOf (juce::AudioProcessorEditor& ed)
+{
+    auto& d = drawerOf (ed);
+    return ed.getLocalArea (&d, juce::Rectangle<int> ((d.getWidth() - HarmonicsDrawer::kTabW) / 2, 0, HarmonicsDrawer::kTabW, HarmonicsDrawer::kTabH));
+}
+
 static int test()
 {
     EburklangTXAudioProcessor proc;
@@ -52,6 +59,7 @@ static int test()
         auto& view = drawerOf (*ed).getView();
 
         check (closed.getWidth() == juce::roundToInt (1100 * scale), at + "the window opens at the stored size");
+        const auto tabBefore = tabOf (*ed);
         clickTab (drawerOf (*ed));
         const auto open = ed->getLocalBounds();
         const auto shown = ed->getLocalArea (&view, view.getLocalBounds());
@@ -61,6 +69,45 @@ static int test()
         bool clear = true; for (auto& r : before) clear &= ! r.intersects (shown);
         check (clear && controls (*ed) == before, at + "no control is covered or moved");
         check (proc.analysisOpen.load(), at + "the analysis runs while it is open");
+
+        // The tab stays where it was clicked, on the panel: whoever could open the drawer can close it, even if the
+        // screen ends below the panel. And if the host gives less height than asked for, only the drawer is cut off.
+        const auto tab = tabOf (*ed);
+        check (tab == tabBefore && tab.getBottom() <= closed.getBottom() + 1 && tab.getHeight() >= 10, at + "the tab stays where it was, on the panel (" + tab.toString() + ")");
+        for (int room : { closed.getHeight(), closed.getHeight() + 40 })
+        {
+            ed->setSize (open.getWidth(), room);
+            bool there = ed->getLocalBounds().expanded (0, 1).contains (tabOf (*ed)) && controls (*ed) == before;
+            clickTab (drawerOf (*ed));
+            there &= ed->getLocalBounds() == closed && ! drawerOf (*ed).isOpen();
+            clickTab (drawerOf (*ed));
+            check (there && ed->getLocalBounds() == open, at + "with " + juce::String (room - closed.getHeight()) + " of " + juce::String (open.getHeight() - closed.getHeight()) + " points for it, the tab closes it and opens it again");
+        }
+        // Display scales, as a host passes them on to a plugin in its window: the picture grows as a whole, and the
+        // tab is found where it is drawn.
+        {
+            juce::Component window;
+            window.setSize (5000, 3000);
+            window.setVisible (true);
+            window.addAndMakeVisible (*ed);
+            for (float display : { 1.25f, 1.5f, 2.0f })
+            {
+                ed->setScaleFactor (display);
+                auto is = [&] (juce::Rectangle<int> size)
+                {
+                    const auto seen = ed->getBoundsInParent();
+                    const auto middle = (tabOf (*ed).toFloat().getCentre() * display).roundToInt();
+                    return ed->getLocalBounds() == size && std::abs (seen.getWidth() - size.getWidth() * display) <= 2 && std::abs (seen.getHeight() - size.getHeight() * display) <= 2
+                        && window.getComponentAt (middle) == &drawerOf (*ed);
+                };
+                bool same = is (open);
+                clickTab (drawerOf (*ed)); same &= is (closed);
+                clickTab (drawerOf (*ed)); same &= is (open);
+                check (same, at + "display scale " + juce::String (display, 2) + ": opens and closes, the tab is where it is drawn");
+            }
+            ed->setScaleFactor (1.0f);
+            window.removeChildComponent (ed.get());
+        }
         const auto* limits = ed->getConstrainer();
         check (std::abs (limits->getFixedAspectRatio() * open.getHeight() - open.getWidth()) < 2.0
                && open.getHeight() <= limits->getMaximumHeight() && open.getHeight() >= limits->getMinimumHeight(), at + "the host may keep this size and scale it");
