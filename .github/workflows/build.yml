@@ -49,7 +49,7 @@ jobs:
           run=""; if [ "$RUNNER_OS" = Linux ]; then run="xvfb-run -a"; fi
           $run ctest --test-dir build -C Release -j 3 --output-on-failure > test.log 2>&1 && ok=1 || ok=0
           cat test.log
-          if [ $ok = 1 ]; then tail -n 4 test.log | say notice "Tests ${{ matrix.name }}"; else { grep -E 'FAIL|Failed|failed|tests passed|Exception|SEGFAULT' test.log | cut -c1-200 | head -n 40; } | say error "Tests ${{ matrix.name }}"; exit 1; fi
+          if [ $ok = 1 ]; then { tail -n 4 test.log; grep -ah "  Worst at" build/Testing/Temporary/LastTest.log | sort || true; } | say notice "Tests ${{ matrix.name }}"; else { grep -E 'FAIL|Failed|failed|tests passed|Exception|SEGFAULT' test.log | cut -c1-200 | head -n 40; } | say error "Tests ${{ matrix.name }}"; exit 1; fi
       - name: Draw the panel
         run: |
           p=$(find build -type f \( -name EburklangPanel -o -name EburklangPanel.exe \) -path '*artefacts*' | grep -v dSYM | head -n 1)
