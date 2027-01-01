@@ -20,6 +20,16 @@ function(eburklangtx_clap_state_adapter)
         message(FATAL_ERROR "CLAP state loader changed. Review cmake/EburklangClapState.cmake before updating the wrapper.")
     endif()
     string(REPLACE "// So we just have to assume it works." "// Use the Eburklang processor's checked restore." adapted "${adapted}")
+    # The wrapper splits a block at automation events. Tell the processor which pieces belong to one host block.
+    set(events "// process the events in this sub-block")
+    set(replacement [=[
+static_cast<EburklangTXAudioProcessor*>(processor.get())->setPieceOfHostBlock(n > 0, n + numSamplesToProcess < numSamples);
+            // process the events in this sub-block]=])
+    set(before "${adapted}")
+    string(REPLACE "${events}" "${replacement}" adapted "${adapted}")
+    if(adapted STREQUAL before)
+        message(FATAL_ERROR "CLAP event loop changed. Review cmake/EburklangClapState.cmake before updating the wrapper.")
+    endif()
     # Linux: after the wrapper's own JUCE headers, which must be the first to ask JUCE for the X11 ones.
     # Elsewhere: first, because the wrapper brings in the Windows headers, whose macros break juce_dsp.
     set(first_clap "#include <clap/helpers/checking-level.hh>")

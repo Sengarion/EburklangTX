@@ -14,7 +14,7 @@ int main (int argc, char** argv)
     set (ParamIDs::blueOn, 1.0f);
     set (ParamIDs::red, 18.0f);
     set (ParamIDs::blue, 22.0f);
-    std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditorIfNeeded());
+    std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditorAndMakeActive());
     juce::MessageManager::getInstance()->runDispatchLoopUntil (500);
     const float scale = argc > 2 ? juce::jlimit (0.5f, 3.0f, juce::String (argv[2]).getFloatValue()) : 2.0f;
     const auto image = ed->createComponentSnapshot (ed->getLocalBounds(), true, scale);

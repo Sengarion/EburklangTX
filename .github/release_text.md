@@ -1,8 +1,10 @@
 Eburklang TX is a mastering saturation plugin (VST3 and CLAP) that adds subtle, dense harmonics rather than obvious distortion.
 
-### New in 3.4.3
+### New in 3.4.4
 
-**The plugin is now called Eburklang TX**, by Holtackers Audio. It was Lustre TX up to 3.4.1, and Orlume TX in 3.4.2, which was out for a few hours. Only the name changes: the sound, the controls and the latency are the same as in 3.4.2, and hosts see it as the same plugin, so projects saved with Lustre TX or Orlume TX open with Eburklang TX, with their settings.
+**CLAP: automation is now exact to the sample.** Until now a change took effect at the start of the audio block it belonged to, so it came up to one block early and the result depended on the block size. With nothing automated, the sound is the same as in 3.4.3. The VST3 still applies changes once per block. Checked on a Mac, in REAPER and with a CLAP test host.
+
+**The name:** the plugin was called Lustre TX up to 3.4.1, and Orlume TX in 3.4.2. Hosts see all of them as the same plugin, so projects saved with the old names open with Eburklang TX, with their settings.
 
 **Upgrading:** don't keep an older one installed. Close your host, delete `Lustre TX.vst3`, `Lustre TX.clap`, `Orlume TX.vst3` and `Orlume TX.clap` (whichever are there, only these four) from the folders below, copy the new files, and let your host scan again. [Details](https://github.com/Sengarion/EburklangTX/blob/main/docs/BRAND_MIGRATION.md).
 
@@ -10,12 +12,12 @@ Eburklang TX is a mastering saturation plugin (VST3 and CLAP) that adds subtle, 
 
 | File | For |
 |---|---|
-| `EburklangTX-3.4.3-macOS-Apple-silicon.zip` | Macs with an M1 chip or newer, macOS 11 or later |
-| `EburklangTX-3.4.3-macOS-Intel.zip` | Intel Macs, macOS 11 or later |
-| `EburklangTX-3.4.3-Windows-x64.zip` | Windows 10 and 11, 64-bit |
-| `EburklangTX-3.4.3-Windows-arm64.zip` | Windows 11 on ARM, for hosts that run natively on ARM (other hosts there need the x64 version) |
-| `EburklangTX-3.4.3-Linux-x64.zip` | 64-bit PCs with Ubuntu 22.04 or a distribution at least as new (glibc 2.35) |
-| `EburklangTX-3.4.3-Linux-arm64.zip` | The same for 64-bit ARM |
+| `EburklangTX-3.4.4-macOS-Apple-silicon.zip` | Macs with an M1 chip or newer, macOS 11 or later |
+| `EburklangTX-3.4.4-macOS-Intel.zip` | Intel Macs, macOS 11 or later |
+| `EburklangTX-3.4.4-Windows-x64.zip` | Windows 10 and 11, 64-bit |
+| `EburklangTX-3.4.4-Windows-arm64.zip` | Windows 11 on ARM, for hosts that run natively on ARM (other hosts there need the x64 version) |
+| `EburklangTX-3.4.4-Linux-x64.zip` | 64-bit PCs with Ubuntu 22.04 or a distribution at least as new (glibc 2.35) |
+| `EburklangTX-3.4.4-Linux-arm64.zip` | The same for 64-bit ARM |
 
 ### Install
 

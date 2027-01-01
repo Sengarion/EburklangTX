@@ -106,7 +106,6 @@ public:
 private:
     void showMenu();
     void set (float v);
-    juce::RangedAudioParameter& param;
     juce::ParameterAttachment attachment;
     float value = -20.0f;
     float wheelAcc = 0.0f;

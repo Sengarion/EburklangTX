@@ -141,8 +141,8 @@ void EburklangTXAudioProcessor::prepareToPlay (double sampleRate, int samplesPer
 
     // K-weighting (ITU-R BS.1770 stage 1 shelf + stage 2 high-pass), designed for this rate
     {
-        const double pi = juce::MathConstants<double>::pi;
-        double w = 2 * pi * 1681.974450955533 / sampleRate, A = std::pow (10.0, 3.999843853973347 / 40.0);
+        const double kPi = juce::MathConstants<double>::pi;
+        double w = 2 * kPi * 1681.974450955533 / sampleRate, A = std::pow (10.0, 3.999843853973347 / 40.0);
         double al = std::sin (w) / (2 * 0.7071752369554196), cw = std::cos (w), sA = 2 * std::sqrt (A) * al;
         for (auto* k : { &kIn, &kOut })
             for (auto& f : *k)
@@ -151,7 +151,7 @@ void EburklangTXAudioProcessor::prepareToPlay (double sampleRate, int samplesPer
                                    (A + 1) - (A - 1) * cw + sA, 2 * ((A - 1) - (A + 1) * cw), (A + 1) - (A - 1) * cw - sA);
                 f.shelf.reset();
             }
-        w = 2 * pi * 38.13547087602444 / sampleRate; al = std::sin (w) / (2 * 0.5003270373238773); cw = std::cos (w);
+        w = 2 * kPi * 38.13547087602444 / sampleRate; al = std::sin (w) / (2 * 0.5003270373238773); cw = std::cos (w);
         for (auto* k : { &kIn, &kOut })
             for (auto& f : *k)
             {
@@ -242,7 +242,7 @@ void EburklangTXAudioProcessor::reset()
 void EburklangTXAudioProcessor::process (juce::AudioBuffer<float>& buffer, bool bypassed)
 {
     const int n = buffer.getNumSamples();
-    if (outputThread.load() == juce::Thread::getCurrentThreadId()) outputThread = nullptr;   // changes from here on are a new call
+    if (! laterPiece && outputThread.load() == juce::Thread::getCurrentThreadId()) outputThread = nullptr;   // changes from here on are a new call
     if (outputOwed.exchange (false) && ! restoring.load() && outputBehind()) setOutputToTrim();
     ++blocksRun;
     if (n == 0 || preparedBlock == 0) return;
@@ -257,7 +257,15 @@ void EburklangTXAudioProcessor::process (juce::AudioBuffer<float>& buffer, bool 
 
     if (n <= preparedBlock)
     {
+        const float shown[] { inPeak[0], inPeak[1], outPeak[0], outPeak[1], led[0], led[1] };
         processChunk (buffer, bypassed);
+        if (earlierPiece)   // the meters show the whole host block
+            for (int c = 0; c < 2; ++c)
+            {
+                inPeak[c] = juce::jmax (shown[c], inPeak[c].load());
+                outPeak[c] = juce::jmax (shown[2 + c], outPeak[c].load());
+                led[c] = juce::jmax (shown[4 + c], led[c].load());
+            }
         return;
     }
 

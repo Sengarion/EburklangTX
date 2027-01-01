@@ -235,7 +235,7 @@ void AnalogLookAndFeel::drawRotarySlider (Graphics& g, int x, int y, int w, int 
     const int ticks = (int) s.getProperties().getWithDefault ("ticks", 11);
     const bool isSwitch = (bool) s.getProperties().getWithDefault ("switch", false);
     const Colour cap = Colour::fromString (s.getProperties().getWithDefault ("accent", "ff202020").toString());
-    const float tickSpace = isSwitch ? 6.0f : jmax (15.0f, w * 0.13f);   // gap between cap and scale
+    const float tickSpace = isSwitch ? 6.0f : jmax (15.0f, (float) w * 0.13f);   // gap between cap and scale
     const float rScale = jmin (bounds.getWidth(), bounds.getHeight()) * 0.5f - 2.0f;
     const float r = rScale - tickSpace;                       // knob radius
     const float angle = startAngle + pos * (endAngle - startAngle);
@@ -495,7 +495,7 @@ void ScribbleToggle::paintButton (Graphics& g, bool highlighted, bool)
 
 // -----------------------------------------------------------------------------
 CalibrationLabel::CalibrationLabel (RangedAudioParameter& p)
-    : param (p), attachment (p, [this] (float v)
+    : attachment (p, [this] (float v)
       {
           value = v;
           setTitle ("Calibration, " + String (roundToInt (v)) + " dBFS");

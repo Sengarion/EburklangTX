@@ -70,6 +70,10 @@ public:
     // CLAP needs the result that JUCE's void setStateInformation cannot return.
     bool restoreState (const void* data, int sizeInBytes);
 
+    // The CLAP wrapper cuts a block at every automation event, so that each is heard from its own sample on, and
+    // says here which pieces belong together (cmake/EburklangClapState.cmake). Audio thread, before processBlock.
+    void setPieceOfHostBlock (bool hasEarlier, bool hasLater) noexcept { earlierPiece = hasEarlier; laterPiece = hasLater; }
+
     juce::AudioProcessorValueTreeState apvts;
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
 
@@ -153,13 +157,14 @@ private:
     Wait<double> linkWait, powerWait;
     Wait<float> calWait;
     bool wasLinked = false;   // audio thread: Auto Gain in the previous block
+    bool earlierPiece = false, laterPiece = false;   // audio thread: this block goes on from the last call, or into the next
     // The audio thread consumes one complete trim event. Mirroring Output to the host changes no sound.
     struct Trims { float input, output; };
     static_assert (std::atomic<Trims>::is_always_lock_free);
     std::atomic<Trims> trims { Trims{} };
     Trims seenTrims {};   // audio thread: the pair of the previous block
     // A host can change both trims with the same block, in either order. Then the Output value it sets counts.
-    // It is the same call if the same thread set Output just before Input and has processed nothing in between.
+    // It is the same call if the same thread set Output just before Input and has finished no block in between.
     // The time limit is for hosts that pass on separate moves without processing, while stopped.
     static constexpr double kSameCallMs = 100.0;
     std::atomic<juce::Thread::ThreadID> outputThread { nullptr };

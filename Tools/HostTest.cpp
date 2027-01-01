@@ -320,6 +320,114 @@ static int testVst3 (const juce::String& path)
     return 0;
 }
 
+// CLAP events carry the sample they belong to. A change must be heard from that sample on: not earlier, not at
+// the start of the block, and at the same place whatever block size the host uses.
+struct TimedChange { const char* name; double value; int at; };   // value 0 to 1 of the range, sample from the start
+struct ClapDriver
+{
+    const clap_plugin_t* pl; const clap_plugin_params_t* prm;
+    std::vector<clap_event_param_value_t> list;
+    int latency = 0;
+
+    clap_param_info_t find (const char* name) const
+    {
+        clap_param_info_t info {};
+        for (uint32_t i = 0; i < prm->count (pl); ++i)
+            if (prm->get_info (pl, i, &info) && std::strcmp (info.name, name) == 0) return info;
+        CHECK (false, name);
+        return {};
+    }
+    void add (const TimedChange& c, int start)
+    {
+        const auto info = find (c.name);
+        clap_event_param_value_t e {};
+        e.header.size = sizeof (e); e.header.type = CLAP_EVENT_PARAM_VALUE; e.header.time = (uint32_t) (c.at - start);
+        e.param_id = info.id; e.cookie = info.cookie; e.note_id = e.port_index = e.channel = e.key = -1;
+        e.value = info.min_value + c.value * (info.max_value - info.min_value);
+        list.push_back (e);
+    }
+    // Starts the plugin afresh, sets `settings`, lets it settle, then renders n samples of a steady tone in
+    // blocks of the given size with the changes (sorted by time) on the way.
+    std::vector<float> render (const std::vector<TimedChange>& settings, const std::vector<TimedChange>& changes, int n, int block)
+    {
+        const int warm = 32 * 512;
+        pl->stop_processing (pl); pl->deactivate (pl);
+        list.clear(); for (auto& c : settings) add (c, 0);
+        clap_input_events_t events {}; events.ctx = &list;
+        events.size = [] (const clap_input_events_t* l) { return (uint32_t) static_cast<const std::vector<clap_event_param_value_t>*> (l->ctx)->size(); };
+        events.get = [] (const clap_input_events_t* l, uint32_t i) { return &(*static_cast<const std::vector<clap_event_param_value_t>*> (l->ctx))[i].header; };
+        clap_output_events_t oe {}; oe.try_push = [] (const clap_output_events_t*, const clap_event_header_t*) { return true; };
+        prm->flush (pl, &events, &oe);
+        if (! pl->activate (pl, 48000.0, 1, 2048) || ! pl->start_processing (pl)) return {};
+        std::vector<float> in ((size_t) (warm + n)), l (in.size()), r (in.size());
+        for (size_t i = 0; i < in.size(); ++i) in[i] = 0.1f * (float) std::cos (juce::MathConstants<double>::twoPi * (double) (i % 32) / 32.0 + 0.1);
+        std::thread ([&]   // as in a host: an audio thread of its own
+        {
+            for (int at = 0; at < warm + n;)
+            {
+                const int k = at < warm ? std::min (512, warm - at) : std::min (block, warm + n - at);
+                list.clear(); for (auto& c : changes) if (warm + c.at >= at && warm + c.at < at + k) add (c, at - warm);
+                float* i[2] { in.data() + at, in.data() + at }; float* o[2] { l.data() + at, r.data() + at };
+                clap_audio_buffer_t ib {}, ob {}; ib.data32 = i; ob.data32 = o; ib.channel_count = ob.channel_count = 2;
+                clap_process_t pr {}; pr.frames_count = (uint32_t) k; pr.audio_inputs = &ib; pr.audio_outputs = &ob;
+                pr.audio_inputs_count = pr.audio_outputs_count = 1; pr.in_events = &events; pr.out_events = &oe; pr.steady_time = -1;
+                pl->process (pl, &pr);
+                at += k;
+            }
+        }).join();
+        return { l.begin() + warm, l.end() };
+    }
+};
+
+static void eventTiming (ClapDriver host)
+{
+    const std::vector<TimedChange> dry { { "Blend", 0, 0 }, { "Auto Gain", 0, 0 }, { "Input Trim", 1.0 / 3, 0 }, { "Output Trim", 2.0 / 3, 0 } };   // 0 dB
+    constexpr int n = 8192;
+    const auto still = host.render (dry, {}, n, 512);
+    auto firstChange = [&] (const std::vector<float>& x) { for (int i = 0; i < (int) x.size(); ++i) if (std::abs (x[(size_t) i] - still[(size_t) i]) > 1.0e-6f) return i; return -1; };
+    for (int block : { 512, 2048 })
+        for (int at : { 0, 1, 16, 32, 129, 256, 385, 511 })
+        {
+            const int out = firstChange (host.render (dry, { { "Output Trim", 1.0, at } }, n, block));
+            const int in = firstChange (host.render (dry, { { "Input Trim", 1.0, at } }, n, block)) - host.latency;
+            const auto text = "CLAP event at sample " + juce::String (at) + " of " + juce::String (block) + ": Output heard from " + juce::String (out) + ", Input from " + juce::String (in) + " (+ latency)";
+            CHECK (out >= at && out <= at + 1 && in >= at && in <= at + 1, text.toRawUTF8());
+        }
+
+    // Several lanes with times of their own, some of them equal: the block size must not matter. Trims, Blend and
+    // Calibration agree to rounding. Red and Drive glide in steps of 8 samples (at 4x) counted from the start of
+    // each piece, which leaves about -85 dBFS while they move.
+    const std::vector<TimedChange> changes { { "Output Trim", 0.5, 3 }, { "Input Trim", 0.45, 3 }, { "Red", 0.9, 130 }, { "Output Trim", 0.7, 131 }, { "Input Trim", 0.3, 777 },
+        { "Drive", 0.8, 1023 }, { "Blend", 0.7, 1024 }, { "Red", 0.2, 1025 }, { "Output Trim", 0.6, 2047 }, { "Input Trim", 0.4, 2049 }, { "Calibration", 0.7, 3001 } };
+    auto wet = dry; wet[0].value = 1; for (auto& c : std::vector<TimedChange> { { "Red On", 1, 0 }, { "Crystal Drive", 1, 0 }, { "Red", 0.5, 0 }, { "Drive", 0.3, 0 }, { "Calibration", 0.5, 0 } }) wet.push_back (c);
+    const auto whole = host.render (wet, changes, n, 2048);
+    for (int block : { 1000, 512, 37 })
+    {
+        const auto other = host.render (wet, changes, n, block);
+        double worst = 0; for (int i = 0; i < n; ++i) worst = std::max (worst, (double) std::abs (whole[(size_t) i] - other[(size_t) i]));
+        const auto text = "CLAP automation in blocks of " + juce::String (block) + " as in 2048: largest difference " + juce::String (juce::Decibels::gainToDecibels (worst, -200.0), 1) + " dBFS";
+        CHECK (worst < 1.0e-4, text.toRawUTF8());
+    }
+
+    // Auto Gain on: both trims move in one host block at different samples. The Output Trim must end up where the
+    // host put it, as when both arrive at the same sample. Dry, so opposite moves leave the level as it was.
+    auto linked = dry; linked[1].value = 1;
+    for (double in : { 6.0, -6.0 })
+        for (bool outputFirst : { true, false })
+        {
+            const TimedChange i { "Input Trim", (in + 12) / 36, outputFirst ? 900 : 100 }, o { "Output Trim", (24 - in) / 36, outputFirst ? 100 : 900 };
+            const auto x = host.render (linked, outputFirst ? std::vector<TimedChange> { o, i } : std::vector<TimedChange> { i, o }, 16384, 1024);
+            auto level = [] (const float* y) { double e = 0; for (int k = 0; k < 2048; ++k) e += (double) y[k] * y[k]; return 10 * std::log10 (e / 2048 / 0.005 + 1e-30); };
+            double v = 0; const auto info = host.find ("Output Trim");
+            const auto end = level (x.data() + 14336);
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
+            host.prm->get_value (host.pl, info.id, &v); v = 36 * (v - info.min_value) / (info.max_value - info.min_value) - 24;
+            const auto text = "CLAP Auto Gain, Input " + juce::String (in, 0) + " at " + juce::String (i.at) + " and Output " + juce::String (-in, 0) + " at " + juce::String (o.at) + " of one block: level "
+                + juce::String (end, 2) + " dB, Output reads " + juce::String (v, 1);
+            CHECK (std::abs (end) < 0.05 && std::abs (v + in) < 0.05, text.toRawUTF8());
+        }
+}
+
 static int testClap (const char* path)
 {
     static juce::DynamicLibrary lib;   // stays loaded until the end
@@ -571,6 +679,7 @@ static int testClap (const char* path)
             prm->get_value (pl, t.id, &v);
             return 36.0 * (v - t.min_value) / (t.max_value - t.min_value) - (input ? 12.0 : 24.0);
         });
+        eventTiming ({ pl, prm, {}, latencyCases[1].normal });
     }
     pl->stop_processing (pl);
     pl->deactivate (pl);

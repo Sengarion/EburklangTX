@@ -1,5 +1,6 @@
 // Measurement harness for Eburklang TX.
 //   EburklangMeasure                 -> aliasing + harmonic summary at a few settings
+//   EburklangMeasure aliasing        -> aliasing of the plugin's own settings, each with a limit (exit code 1 above it)
 #include "../Source/CashmereEngine.h"
 #include "../Source/Voicings.h"
 #include <juce_audio_formats/juce_audio_formats.h>
@@ -17,7 +18,7 @@
 #include <cstring>
 
 using namespace eburklangtx;
-static constexpr double FS = 48000.0;
+static double FS = 48000.0;
 
 static bool gLimit = true, gAdaa = true, gMem = false;
 static std::vector<float> runSine (const Voicing& v, int osIdx, double freq, double dbfs, double seconds,
@@ -421,9 +422,91 @@ static int inputZones()
     return pass ? 0 : 1;
 }
 
+// Aliasing at the plugin's own settings, with a limit for each. Every tone is a multiple of a base frequency, so all
+// harmonics and intermodulation products are too. What lies between them is aliasing, or the floor of the
+// measurement. An FFT of 32768 samples with a 4-term Blackman-Harris window, 0.5 s after the start: the highest
+// bin from 20 Hz to 20 kHz, leaving out 60 Hz either side of every multiple. Relative to the strongest tone.
+static int checkAliasing()
+{
+    struct Case { const char* name; double red, blue, drive; bool crystal, memory, depth; };
+    const Case cases[] {
+        { "Red 30", 1, 0, 0, false, false, false }, { "Blue 30", 0, 1, 0, false, false, false },
+        { "Red and Blue 30", 1, 1, 0, false, false, false }, { "Red 30, Depth", 1, 0, 0, false, false, true },
+        { "Red 30, Drive 30, Bias Memory", 1, 0, 1, false, true, false },
+        { "all at 30, Crystal Drive", 1, 1, 1, true, false, false },
+    };
+    struct Tones { const char* name; double base; std::vector<int> n; };
+    const Tones tones[] { { "9973 Hz", 9973, { 1 } }, { "5011 Hz", 5011, { 1 } }, { "3001 Hz", 3001, { 1 } }, { "15013 Hz", 15013, { 1 } }, { "6799 + 8891 Hz", 523, { 13, 17 } } };
+    struct Run { double rate; int os; double level, limit, crystalLimit; };   // about 3 dB above what was measured
+    const Run runs[] { { 48000, 1, 0, -98, -85 }, { 48000, 1, -6, -116, -109 }, { 44100, 1, 0, -91, -81 }, { 96000, 1, 0, -116, -116 }, { 48000, 0, 0, -75, -58 }, { 48000, 2, 0, -105, -105 } };
+    bool pass = true;
+    for (auto& r : runs)
+    {
+        FS = r.rate;
+        std::printf ("%.0f Hz, %dx, %.0f dBFS (limit %.0f dB, with Crystal Drive %.0f dB)\n", r.rate, 2 << r.os, r.level, r.limit, r.crystalLimit);
+        double found[std::size (cases)][std::size (tones)] {};
+        std::vector<std::thread> threads;
+        for (size_t c = 0; c < std::size (cases); ++c)
+            threads.emplace_back ([&, c]
+            {
+                juce::ScopedNoDenormals nd;
+                for (size_t t = 0; t < std::size (tones); ++t)
+                {
+                    const auto& k = cases[c];
+                    auto v = cashmereVoicing (k.red > 0, k.blue > 0, k.red, k.blue, k.drive, k.crystal);
+                    v.depth = k.depth;
+                    CashmereEngine eng;
+                    eng.limit20k = eng.adaa = true;
+                    const int block = 480;
+                    eng.setVoicing (v); eng.prepare (r.rate, block, 1); eng.setBiasMemory (k.memory);
+                    eng.setOversamplingIndex (r.os, true); eng.reset();
+                    const int skip = (int) eng.getLatency() + (int) (r.rate / 2), total = skip + 32768;
+                    std::vector<float> y ((size_t) (total + block));
+                    for (int pos = 0; pos < total; pos += block)
+                    {
+                        for (int i = 0; i < block; ++i)
+                        {
+                            double x = 0;
+                            for (int n : tones[t].n) x += std::sin (2 * kPi * n * tones[t].base * (pos + i) / r.rate) / (double) tones[t].n.size();
+                            y[(size_t) (pos + i)] = (float) (std::pow (10.0, r.level / 20) * std::min (1.0, (pos + i) / 96.0) * x);
+                        }
+                        float* ch[1] { y.data() + pos }; juce::dsp::AudioBlock<float> b (ch, 1, (size_t) block); eng.process (b);
+                    }
+                    constexpr int size = 32768;
+                    std::vector<float> bins (2 * size);
+                    for (int i = 0; i < size; ++i)
+                    {
+                        const double a = 2 * kPi * i / size;
+                        bins[(size_t) i] = (float) (y[(size_t) (skip + i)] * (0.35875 - 0.48829 * std::cos (a) + 0.14128 * std::cos (2 * a) - 0.01168 * std::cos (3 * a)));
+                    }
+                    juce::dsp::FFT (15).performFrequencyOnlyForwardTransform (bins.data(), true);
+                    double worst = 0, loudest = 0;
+                    for (int i = (int) (20 * size / r.rate); i * r.rate / size < 20000; ++i)
+                    {
+                        const double f = i * r.rate / size;
+                        auto& peak = std::abs (f - tones[t].base * std::round (f / tones[t].base)) >= 60 ? worst : loudest;
+                        peak = std::max (peak, (double) bins[(size_t) i]);
+                    }
+                    found[c][t] = db (worst / loudest);
+                }
+            });
+        for (auto& t : threads) t.join();
+        for (size_t c = 0; c < std::size (cases); ++c)
+        {
+            std::printf ("  %-30s", cases[c].name);
+            for (size_t t = 0; t < std::size (tones); ++t) { const bool ok = found[c][t] <= (cases[c].crystal ? r.crystalLimit : r.limit); std::printf ("  %s %.1f%s", tones[t].name, found[c][t], ok ? "" : " FAIL"); pass &= ok; }
+            std::printf ("\n");
+        }
+    }
+    FS = 48000.0;
+    std::puts (pass ? "PASS" : "FAIL");
+    return pass ? 0 : 1;
+}
+
 int main (int argc, char** argv)
 {
     juce::ScopedNoDenormals nd;
+    if (argc > 1 && std::string (argv[1]) == "aliasing") return checkAliasing();
     if (argc > 1 && std::string (argv[1]) == "subsonics") return checkSubsonics();
     if (argc > 1 && std::string (argv[1]) == "zones") return inputZones();
     if (argc > 1 && std::string (argv[1]) == "harmonics")

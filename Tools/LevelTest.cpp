@@ -425,6 +425,26 @@ static void reportOnce (bool openWindow)
     out->removeListener (&gestures);
 }
 
+// The CLAP wrapper cuts a block at automation events. The meters show the whole block, not its last piece.
+static void meterPieces()
+{
+    EburklangTXAudioProcessor p;
+    set (p, ParamIDs::mix, 0);
+    p.setPlayConfigDetails (2, 2, 48000.0, 512);
+    p.prepareToPlay (48000.0, 512);
+    juce::AudioBuffer<float> loud (2, 500), quiet (2, 12); juce::MidiBuffer midi;
+    auto play = [&] (juce::AudioBuffer<float>& b, float level, bool earlier, bool later)
+    {
+        for (int c = 0; c < 2; ++c) juce::FloatVectorOperations::fill (b.getWritePointer (c), level, b.getNumSamples());
+        p.setPieceOfHostBlock (earlier, later);
+        p.processBlock (b, midi);
+    };
+    play (loud, 0.5f, false, true); play (quiet, 0.0f, true, false);
+    const float whole = p.inPeak[0];
+    play (quiet, 0.0f, false, false);
+    check (std::abs (whole - 0.5f) < 0.01f && p.inPeak[0] == 0.0f, "Meters: a block cut in two shows its louder piece (" + juce::String (whole, 2) + "), the next block starts afresh");
+}
+
 int main()
 {
     juce::ScopedJuceInitialiser_GUI init;
@@ -435,6 +455,7 @@ int main()
     std::printf ("Output reported to the host\n");
     reportOnce (true);
     reportOnce (false);
+    meterPieces();
     constexpr int at = 48000;
     auto steady = [] (const Swing& s) { return s.lowest > -0.1 && s.highest < 0.1; };
 

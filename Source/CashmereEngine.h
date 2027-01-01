@@ -979,7 +979,7 @@ private:
         const double yz = y;   // Zener input (ADAA remembers it)
         if (cur.zener > 1.0e-4)
         {
-            auto clip = [&] (double x) { return zenerClip (x, cur.zenerThr) - x; };
+            auto clip = [&] (double in) { return zenerClip (in, cur.zenerThr) - in; };
             if (adaa)
             {
                 const double m = 0.5 * (s.zenerPrev + yz), h = 0.28867513459481287 * (yz - s.zenerPrev);

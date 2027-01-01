@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "")
 set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "Universal binary")
-set(EBURKLANGTX_VERSION 3.4.3)
+set(EBURKLANGTX_VERSION 3.4.4)
 # Red comes in earlier on the knob (Source/Voicings.h, redTravel). Off = the later curve of 3.0.1.
 option(EBURKLANGTX_EARLY_RED "Earlier Red knob curve" ON)
 if(NOT EBURKLANGTX_EARLY_RED)
@@ -79,6 +79,7 @@ juce_add_plugin(EburklangTX
 
 clap_juce_extensions_plugin(TARGET EburklangTX
     CLAP_ID "${EBURKLANGTX_ID}"
+    CLAP_PROCESS_EVENTS_RESOLUTION_SAMPLES 1   # split the block at every automation event; with a coarser grid events land early
     CLAP_FEATURES audio-effect distortion stereo)
 target_include_directories(EburklangTX_CLAP PRIVATE Source)
 
@@ -100,8 +101,7 @@ target_compile_definitions(EburklangTX PUBLIC
     EBURKLANGTX_FEEDBACK_MODE=${feedback_index}
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
-    JUCE_VST3_CAN_REPLACE_VST2=0
-    JUCE_DISPLAY_SPLASH_SCREEN=0)
+    JUCE_VST3_CAN_REPLACE_VST2=0)
 
 target_link_libraries(EburklangTX
     PRIVATE juce::juce_audio_utils juce::juce_dsp
@@ -203,6 +203,15 @@ if(EBURKLANGTX_BUILD_TOOLS)
     add_test(NAME depth.engine COMMAND EburklangDepthTest)
     add_executable(EburklangFastMathTest Tools/FastMathTest.cpp)
     add_test(NAME fast.math COMMAND EburklangFastMathTest)
+    # The saturation stage written a second time, from the formulas in the wiki
+    if(feedback_index EQUAL 4 AND EBURKLANGTX_EARLY_RED)
+        juce_add_console_app(EburklangModelTest PRODUCT_NAME "EburklangModelTest")
+        target_sources(EburklangModelTest PRIVATE Tools/wiki/model.cpp)
+        target_compile_definitions(EburklangModelTest PRIVATE EBURKLANGTX_FEEDBACK_MODE=${feedback_index} JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+        target_link_libraries(EburklangModelTest PRIVATE juce::juce_dsp juce::juce_recommended_config_flags)
+        add_test(NAME model.independent COMMAND EburklangModelTest)
+    endif()
+    add_test(NAME aliasing.limits COMMAND EburklangMeasure aliasing)
     add_test(NAME feedback.subsonics COMMAND EburklangMeasure subsonics)
     add_test(NAME feedback.zones COMMAND EburklangMeasure zones)
     add_test(NAME feedback.scalar COMMAND EburklangFeedbackProbe scalar scalar.f32)
