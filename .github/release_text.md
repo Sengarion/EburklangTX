@@ -1,11 +1,10 @@
 Eburklang TX is a mastering saturation plugin (VST3 and CLAP) that adds subtle, dense harmonics rather than obvious distortion.
 
-### New in 3.4.7
+### New in 3.4.8
 
-- **Match no longer depends on your host's block size.** It used to work out its gain once per audio block, so the same project could come out slightly different at another buffer size, mostly in the first moments of playback (the largest difference in our tests was −21 dBFS). Now it runs in steps of its own, and the difference is −130 dBFS or less.
-- The tooltip of the Harmonics drawer says what the curves show: left and right together, (L+R)/2.
+- **Switching Match on or off is now an exact fade.** Rounding errors used to add up during the 200 ms fade and ended in a tiny jump (−77 dBFS at most in our tests, at any block size). You wouldn't have heard it, but it's gone.
 
-With Match off, the sound is exactly the same as in 3.4.6. With Match on, the gain settles at the same value as before.
+Everything else sounds exactly the same as in 3.4.7.
 
 **The name:** the plugin was called Lustre TX up to 3.4.1, and Orlume TX in 3.4.2. Hosts see all of them as the same plugin, so projects saved with the old names open with Eburklang TX, with their settings.
 
@@ -15,12 +14,12 @@ With Match off, the sound is exactly the same as in 3.4.6. With Match on, the ga
 
 | File | For |
 |---|---|
-| `EburklangTX-3.4.7-macOS-Apple-silicon.zip` | Macs with an M1 chip or newer, macOS 11 or later |
-| `EburklangTX-3.4.7-macOS-Intel.zip` | Intel Macs, macOS 11 or later |
-| `EburklangTX-3.4.7-Windows-x64.zip` | Windows 10 and 11, 64-bit |
-| `EburklangTX-3.4.7-Windows-arm64.zip` | Windows 11 on ARM, for hosts that run natively on ARM (other hosts there need the x64 version) |
-| `EburklangTX-3.4.7-Linux-x64.zip` | 64-bit PCs with Ubuntu 22.04 or a distribution at least as new (glibc 2.35) |
-| `EburklangTX-3.4.7-Linux-arm64.zip` | The same for 64-bit ARM |
+| `EburklangTX-3.4.8-macOS-Apple-silicon.zip` | Macs with an M1 chip or newer, macOS 11 or later |
+| `EburklangTX-3.4.8-macOS-Intel.zip` | Intel Macs, macOS 11 or later |
+| `EburklangTX-3.4.8-Windows-x64.zip` | Windows 10 and 11, 64-bit |
+| `EburklangTX-3.4.8-Windows-arm64.zip` | Windows 11 on ARM, for hosts that run natively on ARM (other hosts there need the x64 version) |
+| `EburklangTX-3.4.8-Linux-x64.zip` | 64-bit PCs with Ubuntu 22.04 or a distribution at least as new (glibc 2.35) |
+| `EburklangTX-3.4.8-Linux-arm64.zip` | The same for 64-bit ARM |
 
 ### Install
 
