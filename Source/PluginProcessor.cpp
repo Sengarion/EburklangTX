@@ -231,9 +231,6 @@ void EburklangTXAudioProcessor::resetMatch()
 void EburklangTXAudioProcessor::reset()
 {
     if (preparedBlock == 0) return;
-    engine.setVoicing (currentVoicing());
-    updateOptions();
-    engine.setOversamplingIndex ((int) pOs->load(), true);
     for (int i = 0; i < eburklangtx::CashmereEngine::kNumPaths; ++i)
         if (engine.isBuilt (i)) dryLines[(size_t) i].reset();
     bypassDelay.reset();
@@ -244,6 +241,15 @@ void EburklangTXAudioProcessor::reset()
             f.hpf.reset();
         }
     resetMatch();
+    startFromSettings();
+}
+
+// Only while the delays and filters are empty. Doesn't allocate.
+void EburklangTXAudioProcessor::startFromSettings()
+{
+    engine.setVoicing (currentVoicing());
+    updateOptions();
+    engine.setOversamplingIndex ((int) pOs->load(), true);
     loudAmount.setCurrentAndTargetValue (pLoud->load() > 0.5f ? 1.0 : 0.0);
     initialiseRamps();
 }
@@ -259,7 +265,9 @@ void EburklangTXAudioProcessor::process (juce::AudioBuffer<float>& buffer, bool 
     for (int c = getTotalNumInputChannels(); c < buffer.getNumChannels(); ++c) buffer.clear (c, 0, n);
 
     if (firstBlock)
-    {
+    {   // Hosts often prepare the plugin and load the project's settings afterwards. Nothing has sounded yet that
+        // could glide, so everything starts where it is now, not where it was in prepareToPlay() or reset().
+        startFromSettings();
         bypassAmount.setCurrentAndTargetValue (bypassed ? 1.0f : 0.0f);
         firstBlock = false;
     }

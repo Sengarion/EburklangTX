@@ -125,6 +125,7 @@ private:
     std::atomic<float> led[2] {};
     bool updateOptions();
     void initialiseRamps();
+    void startFromSettings();
     void timerCallback() override;
 
     // Blend's dry path: one delay per oversampling path, each matching that path's (fractional)
