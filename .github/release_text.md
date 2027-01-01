@@ -1,8 +1,9 @@
 Eburklang TX is a mastering saturation plugin (VST3 and CLAP) that adds subtle, dense harmonics rather than obvious distortion.
 
-### New in 3.4.8
+### New in 3.4.9
 
-- **Switching Match on or off is now an exact fade.** Rounding errors used to add up during the 200 ms fade and ended in a tiny jump (−77 dBFS at most in our tests, at any block size). You wouldn't have heard it, but it's gone.
+- **Your settings count from the first sample.** Many hosts prepare the plugin first and load the project's settings afterwards. Up to 3.4.7 the controls then glided from the earlier settings to yours, so the first 0.1 to 0.15 seconds of playback or a bounce could sound different, most of all with Match on. Changes while it plays glide as before.
+- **Switching Match on or off is now an exact fade.** Rounding errors used to add up during the 200 ms fade and ended in a tiny jump (−77 dBFS at most in our tests, at any block size).
 
 Everything else sounds exactly the same as in 3.4.7.
 
@@ -14,12 +15,12 @@ Everything else sounds exactly the same as in 3.4.7.
 
 | File | For |
 |---|---|
-| `EburklangTX-3.4.8-macOS-Apple-silicon.zip` | Macs with an M1 chip or newer, macOS 11 or later |
-| `EburklangTX-3.4.8-macOS-Intel.zip` | Intel Macs, macOS 11 or later |
-| `EburklangTX-3.4.8-Windows-x64.zip` | Windows 10 and 11, 64-bit |
-| `EburklangTX-3.4.8-Windows-arm64.zip` | Windows 11 on ARM, for hosts that run natively on ARM (other hosts there need the x64 version) |
-| `EburklangTX-3.4.8-Linux-x64.zip` | 64-bit PCs with Ubuntu 22.04 or a distribution at least as new (glibc 2.35) |
-| `EburklangTX-3.4.8-Linux-arm64.zip` | The same for 64-bit ARM |
+| `EburklangTX-3.4.9-macOS-Apple-silicon.zip` | Macs with an M1 chip or newer, macOS 11 or later |
+| `EburklangTX-3.4.9-macOS-Intel.zip` | Intel Macs, macOS 11 or later |
+| `EburklangTX-3.4.9-Windows-x64.zip` | Windows 10 and 11, 64-bit |
+| `EburklangTX-3.4.9-Windows-arm64.zip` | Windows 11 on ARM, for hosts that run natively on ARM (other hosts there need the x64 version) |
+| `EburklangTX-3.4.9-Linux-x64.zip` | 64-bit PCs with Ubuntu 22.04 or a distribution at least as new (glibc 2.35) |
+| `EburklangTX-3.4.9-Linux-arm64.zip` | The same for 64-bit ARM |
 
 ### Install
 
