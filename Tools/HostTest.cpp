@@ -22,7 +22,8 @@
 // separate host processes so their matching IDs cannot affect discovery.
 static juce::File fixture;
 static bool capture = false;
-static int matchRate = 0;   // only the Match test, at this rate
+static int matchRate = 0;   // only the Match tests, at this rate
+static bool matchSwitch = false;   // those that switch it on and off, and its level over time
 static int fails = 0;
 #define CHECK(c, msg) do { if (c) std::printf ("  ok    %s\n", msg); else { std::printf ("  FAIL  %s\n", msg); ++fails; } } while (0)
 
@@ -336,6 +337,7 @@ struct ClapDriver
     bool program = false;                    // bass, mids and highs that change in level, left and right apart, instead of a steady tone
     std::vector<clap_event_param_value_t> list {};
     std::vector<float> right {};             // the right channel of the last render
+    int resetAt = -1;                        // play() resets the plugin before this sample (the start of a block)
 
     clap_param_info_t find (const char* name) const
     {
@@ -379,6 +381,7 @@ struct ClapDriver
         prm->flush (pl, &events, &oe);
         active = pl->activate (pl, rate, 1, 2048);
         if (! active) return failed ("CLAP render: the plugin activates");
+        if (auto* l = (const clap_plugin_latency_t*) pl->get_extension (pl, CLAP_EXT_LATENCY)) latency = (int) l->get (pl);
         bool ok = true;
         std::thread ([&]   // as in a host: an audio thread of its own
         {
@@ -387,6 +390,7 @@ struct ClapDriver
             for (int at = 0; ok && at < total;)
             {
                 const int k = at < warm ? std::min (512, warm - at) : std::min (blocks[turn++ % blocks.size()], total - at);
+                if (at == resetAt) pl->reset (pl);
                 list.clear(); for (; next < changes.size() && changes[next].at < at + k; ++next) add (changes[next], at);
                 float* i[2] { const_cast<float*> (in[0].data()) + at, const_cast<float*> (in[1].data()) + at }; float* o[2] { out[0].data() + at, out[1].data() + at };
                 clap_audio_buffer_t ib {}, ob {}; ib.data32 = i; ob.data32 = o; ib.channel_count = ob.channel_count = 2;
@@ -546,6 +550,7 @@ static void matchBlocks (ClapDriver& host, int rate)
         { "silence and back", 3.0, 0, {}, [] (double t) { return t < 0.5 ? 0.3 : t < 2.0 ? 0.0 : 0.6; } },
         { "Match switched on", 1.2, 0, { { "Loudness Match", 0, 0 }, { "Loudness Match", 1, at (0.5) } }, level } };
     const struct { const char* name; std::vector<int> sizes; } cuts[] { { "37", { 37 } }, { "512", { 512 } }, { "1000", { 1000 } }, { "irregular", { 1, 300, 7, 64, 511, 129, 2048, 93 } } };
+    double worst[2][2] { { -200, -200 }, { -200, -200 } };
     for (bool match : { false, true })
         for (auto& c : cases)
         {
@@ -569,8 +574,176 @@ static void matchBlocks (ClapDriver& host, int rate)
                 const double db = juce::Decibels::gainToDecibels (peak, -200.0), rms = 10 * std::log10 (diff / std::max (sound, 1.0e-30) + 1.0e-20);
                 const auto text = "Match " + juce::String (match ? "on, " : "off, ") + juce::String (rate) + " Hz, " + c.name + ", blocks of " + pattern.name + " as of 2048: peak " + juce::String (db, 1) + " dBFS, RMS " + juce::String (rms, 1) + " dB re the sound";
                 CHECK (sound > 0 && db < -120.0 && rms < -120.0, text.toRawUTF8());
+                worst[match][0] = std::max (worst[match][0], db); worst[match][1] = std::max (worst[match][1], rms);
             }
         }
+    std::printf ("  Worst at %d Hz, blocks: Match off %.1f dBFS peak, %.1f dB RMS; on %.1f, %.1f\n", rate, worst[0][0], worst[0][1], worst[1][0], worst[1][1]);
+}
+
+// Match switched on and off while it works. It is the last stage and goes on measuring while it is off, so switching
+// must give off + fade * (on - off), sample by sample, with the sound of Match off and on throughout and a fade that is
+// worked out here from the event times alone: 200 ms from wherever it is. So a jump, a fade that starts at the wrong
+// sample or a history lost by switching shows up. And all of it must be the same in blocks of any size.
+static void matchSwitching (ClapDriver& host, int rate)
+{
+    using Changes = std::vector<TimedChange>;
+    auto at = [rate] (double seconds) { return (int) std::lround (seconds * rate); };
+    const int step = juce::roundToInt (0.005 * rate);   // Match's own steps, counted from the start
+    // As in matchBlocks, but with Input up by 9 dB, so that Match has a lot to take back
+    const Changes settings { { "Red On", 1, 0 }, { "Blue On", 1, 0 }, { "Crystal Drive", 1, 0 }, { "Red", 0.5, 0 }, { "Blue", 0.5, 0 }, { "Drive", 0.3, 0 }, { "Calibration", 0.5, 0 }, { "Blend", 1, 0 },
+        { "Bias Memory", 1, 0 }, { "Channel Tolerance", 1, 0 }, { "Depth", 1, 0 }, { "Oversampling", 0.5, 0 }, { "Auto Gain", 0, 0 }, { "Input Trim", 21.0 / 36, 0 }, { "Output Trim", 0.6, 0 } };
+    // One passage of music with three gaps and everything that happens in it, part by part. At 14 s the averages are 99 % full.
+    auto level = [] (double t) { return (t >= 2 && t < 4) || (t >= 5 && t < 6) || (t >= 7 && t < 8) ? 0.0 : std::fmod (t, 0.1875) >= 0.0625 && std::fmod (t, 0.1875) < 0.125 ? 0.15 : 0.6; };
+    { Stereo none { std::vector<float> (64), std::vector<float> (64) }, out; host.play (rate, settings, {}, none, out, 0, { 64 }); }   // only to read the latency
+    const int late = host.latency, bar = at (15.0) / 2048 * 2048, k = at (15.5) / step;
+    struct Part { const char* name; int from; std::vector<int> times; Changes others {}; };   // every time switches Match over
+    std::vector<int> edges; for (int i = 0; i < 6; ++i) edges.push_back ((k + 45 * i) * step + i % 3 - 1);   // both ways, 225 ms apart
+    const std::vector<Part> parts {
+        { "off while the correction moves, and on", 0, { at (0.304), at (0.7) }, { { "Output Trim", 0.3, at (0.3) } } },
+        { "off and on in silence", at (2), { at (2.5), at (3.5) } },
+        { "off and on as the sound returns", at (5), { at (6) + late - at (0.01), at (6) + late + 3 } },
+        { "off, and on as the sound returns", at (7), { at (7.2), at (8) + late + 3 } },
+        { "off after 14 s, and on", at (14), { at (14) + 77, at (14.3) + 5 } },
+        { "over and back before the fade is done", at (14.6), { at (14.6) + 77, at (14.66) + 77, at (14.69) + 77, at (14.8) + 77 } },
+        { "six times in one block of 2048", bar, { bar + 10, bar + 11, bar + 300, bar + 1037, bar + 1900, bar + 2040 } },
+        { "a sample before the end of a step, at it and a sample after", edges[0], edges },
+        { "with Input, Output and Drive at the same sample", at (17), { at (17) + 77, at (17.07) + 77 },
+            { { "Input Trim", 0.3, at (17) + 77 }, { "Output Trim", 0.5, at (17) + 77 }, { "Drive", 0.9, at (17) + 77 }, { "Input Trim", 0.5, at (17.07) + 77 }, { "Output Trim", 0.4, at (17.07) + 77 }, { "Drive", 0.1, at (17.07) + 77 } } } };
+    Changes others, changes; std::vector<int> times;
+    for (auto& p : parts)
+    {
+        others.insert (others.end(), p.others.begin(), p.others.end());
+        for (int t : p.times) { changes.push_back ({ "Loudness Match", times.size() % 2 ? 1.0 : 0.0, t }); times.push_back (t); }
+    }
+    changes.insert (changes.end(), others.begin(), others.end());
+    std::stable_sort (changes.begin(), changes.end(), [] (auto& a, auto& b) { return a.at < b.at; });
+    Stereo in, off, on, whole, cut;
+    for (size_t ch = 0; ch < 2; ++ch)
+        for (int i = 0; i < at (17.5); ++i)
+            in[ch].push_back ((float) (level ((double) i / rate) * ClapDriver::music ((double) i / rate, ch)));
+    auto with = [&] (bool match) { auto x = settings; x.push_back ({ "Loudness Match", match ? 1.0 : 0.0, 0 }); return x; };
+    host.play (rate, with (false), others, in, off, 0, { 2048 });
+    host.play (rate, with (true), others, in, on, 0, { 2048 });
+    // What it must be. Match starts switched on.
+    std::array<std::vector<double>, 2> ideal;
+    const int length = (int) std::floor (0.2 * rate);
+    double from = 1, to = 1; int done = length; size_t next = 0;
+    for (size_t i = 0; i < in[0].size(); ++i)
+    {
+        if (next < times.size() && times[next] == (int) i) { from += (to - from) * done / length; to = 1 - to; done = 0; ++next; }
+        if (done < length) ++done;
+        for (size_t ch = 0; ch < 2; ++ch) ideal[ch].push_back (off[ch][i] + (from + (to - from) * done / length) * ((double) on[ch][i] - off[ch][i]));
+    }
+    CHECK (next == times.size() && std::is_sorted (times.begin(), times.end()), "Match switched at every time");
+    auto db = [] (double x) { return juce::Decibels::gainToDecibels (x, -200.0); };
+    const struct { const char* name; std::vector<int> sizes; } cuts[] { { "2048", { 2048 } }, { "37", { 37 } }, { "512", { 512 } }, { "1000", { 1000 } }, { "irregular", { 1, 300, 7, 64, 511, 129, 2048, 93 } } };
+    double worstPeak = -200, worstRms = -200, worstFade = -200, worstJump = -200;
+    for (auto& pattern : cuts)
+    {
+        host.play (rate, with (true), changes, in, cut, 0, pattern.sizes);
+        if (&pattern == cuts) whole = cut;
+        for (size_t p = 0; p < parts.size(); ++p)
+        {
+            const size_t start = (size_t) parts[p].from, end = p + 1 < parts.size() ? (size_t) parts[p + 1].from : in[0].size();
+            double peak = 0, diff = 0, sound = 0, loudest = 0, fade = 0, jump = 0, correction = 0;
+            for (size_t ch = 0; ch < 2; ++ch)
+                for (size_t i = start; i < end; ++i)
+                {
+                    const double d = (double) cut[ch][i] - whole[ch][i], e = cut[ch][i] - ideal[ch][i];
+                    peak = std::max (peak, std::abs (d)); diff += d * d; sound += (double) whole[ch][i] * whole[ch][i]; loudest = std::max (loudest, std::abs ((double) whole[ch][i]));
+                    fade = std::max (fade, std::abs (e)); correction = std::max (correction, std::abs ((double) on[ch][i] - off[ch][i]));
+                    if (i > start) jump = std::max (jump, std::abs (e - (cut[ch][i - 1] - ideal[ch][i - 1])));
+                }
+            const double rms = 10 * std::log10 (diff / std::max (sound, 1.0e-30) + 1.0e-20);
+            worstPeak = std::max (worstPeak, db (peak)); worstRms = std::max (worstRms, rms); worstFade = std::max (worstFade, db (fade)); worstJump = std::max (worstJump, db (jump));
+            const auto text = "Match switched " + juce::String (parts[p].name) + ", " + juce::String (rate) + " Hz, blocks of " + pattern.name + ": as of 2048 within " + juce::String (db (peak), 1) + " dBFS, RMS " + juce::String (rms, 1)
+                + " dB re the sound; from the ideal fade " + juce::String (db (fade), 1) + " dBFS, largest jump " + juce::String (db (jump), 1) + " (sound up to " + juce::String (db (loudest), 1) + ")";
+            CHECK (correction > 0.01 && db (peak) < -120.0 && rms < -120.0 && db (fade) < -120.0, text.toRawUTF8());
+        }
+    }
+    std::printf ("  Worst at %d Hz, Match switched: blocks %.1f dBFS peak, %.1f dB RMS; ideal fade %.1f dBFS, jump %.1f\n", rate, worstPeak, worstRms, worstFade, worstJump);
+}
+
+// The size of the correction over time, at any rate: a steady tone, untouched but for the Output Trim, which Match has to take
+// back. The gain must follow two averages with a time constant of 3 s, go to 12 dB at most and survive silence.
+static void matchOverTime (ClapDriver& host, int rate)
+{
+    auto at = [rate] (double seconds) { return (int) std::lround (seconds * rate); };
+    const std::vector<TimedChange> dry { { "Blend", 0, 0 }, { "Auto Gain", 0, 0 }, { "Mono", 0, 0 }, { "Red On", 0, 0 }, { "Blue On", 0, 0 }, { "Crystal Drive", 0, 0 }, { "Oversampling", 0, 0 },
+        { "Input Trim", 1.0 / 3, 0 }, { "Output Trim", 2.0 / 3, 0 } };   // 0 dB
+    const struct { double until, in, out; } parts[] { { 6, 0.5, 0 }, { 11, 0.5, 6 }, { 14, 0, 6 }, { 18, 0.25, 6 }, { 30, 0.25, -24 } };   // amplitude of the input, Output Trim in dB
+    std::vector<TimedChange> moves; for (auto& p : parts) if (&p != parts) moves.push_back ({ "Output Trim", (p.out + 24) / 36, at ((&p)[-1].until) });
+    Stereo in, off, on;
+    for (auto& c : in) c.reserve ((size_t) at (30));
+    for (int i = 0; i < at (30); ++i)
+    {
+        const double t = (double) i / rate; size_t p = 0; while (t >= parts[p].until) ++p;
+        for (auto& c : in) c.push_back ((float) (parts[p].in * std::sin (juce::MathConstants<double>::twoPi * 1000 * t)));
+    }
+    auto with = [&] (double match) { auto x = dry; x.push_back ({ "Loudness Match", match, 0 }); return x; };
+    host.play (rate, with (0), moves, in, off, 0, { 512 });
+    host.play (rate, with (1), moves, in, on, 0, { 512 });
+    // The averages, as formulas. The sound comes out later than the input by the latency, the Output Trim acts at once.
+    const double late = (double) host.latency / rate;
+    auto expected = [&] (double t)
+    {
+        double a = 0, b = 0;
+        for (double x = 0; x < t; x += 0.001)
+        {
+            auto part = [&] (double y) { size_t p = 0; while (p < 4 && y >= parts[p].until) ++p; return p; };
+            const size_t p = part (x);
+            const double power = x < late ? 0.0 : std::pow (parts[part (x - late)].in, 2), share = 1 - std::exp (-0.001 / 3);
+            const double out = p == 0 ? 0.0 : parts[p].out + (parts[p - 1].out - parts[p].out) * std::max (0.0, 1 - (x - parts[p - 1].until) / 0.03);   // it glides for 30 ms
+            a += share * (power - a); b += share * (power * std::pow (10.0, out / 10) - b);
+        }
+        return juce::jlimit (-20 * std::log10 (4.0), 20 * std::log10 (4.0), 10 * std::log10 (a / b));
+    };
+    double worst = 0;
+    for (double t : { 0.2, 1.0, 5.9, 6.1, 6.5, 8.0, 10.9, 14.2, 16.0, 17.9, 18.5, 20.0, 29.9 })
+    {
+        double x = 0, y = 0;
+        for (int i = at (t); i < at (t) + at (0.02); ++i) { x += (double) off[0][(size_t) i] * off[0][(size_t) i]; y += (double) on[0][(size_t) i] * on[0][(size_t) i]; }
+        const double gain = 10 * std::log10 (y / x), d = gain - expected (t + 0.0075);
+        worst = std::max (worst, std::abs (d));
+        const auto text = "Match over time, " + juce::String (rate) + " Hz, after " + juce::String (t, 1) + " s: " + juce::String (gain, 3) + " dB, " + juce::String (d, 3) + " from the formula";
+        CHECK (std::abs (d) < 0.03, text.toRawUTF8());
+    }
+    std::printf ("  Worst at %d Hz, Match over time: %.4f dB from the formula\n", rate, worst);
+}
+
+// A reset in the middle of everything, and settings loaded from a saved state, must play like a fresh start.
+static void matchAfresh (ClapDriver& host, int rate)
+{
+    const std::vector<TimedChange> settings { { "Red On", 1, 0 }, { "Blue On", 1, 0 }, { "Red", 0.5, 0 }, { "Blue", 0.5, 0 }, { "Drive", 0.3, 0 }, { "Crystal Drive", 1, 0 }, { "Blend", 1, 0 }, { "Bias Memory", 1, 0 },
+        { "Depth", 1, 0 }, { "Oversampling", 0.5, 0 }, { "Auto Gain", 0, 0 }, { "Input Trim", 0.55, 0 }, { "Output Trim", 0.6, 0 }, { "Loudness Match", 1, 0 } };
+    const int half = (int) (1.0 * rate) / 512 * 512;
+    Stereo once, twice, fresh, again;
+    for (size_t ch = 0; ch < 2; ++ch)
+    {
+        for (int i = 0; i < half; ++i) once[ch].push_back ((float) (0.6 * ClapDriver::music ((double) i / rate, ch)));
+        twice[ch] = once[ch]; twice[ch].insert (twice[ch].end(), once[ch].begin(), once[ch].end());
+    }
+    host.play (rate, settings, {}, once, fresh, 0, { 512 });
+    auto same = [&] (const Stereo& x, size_t from) { for (size_t ch = 0; ch < 2; ++ch) for (size_t i = 0; i < fresh[ch].size(); ++i) if (x[ch][from + i] != fresh[ch][i]) return false; return true; };
+    host.resetAt = half;
+    host.play (rate, settings, { { "Loudness Match", 0, half / 2 }, { "Loudness Match", 1, half - 1000 } }, twice, again, 0, { 512 });
+    host.resetAt = -1;
+    CHECK (same (again, (size_t) half), ("Match, " + juce::String (rate) + " Hz: after a reset in the middle of a fade as after a fresh start").toRawUTF8());
+
+    auto* st = (const clap_plugin_state_t*) host.pl->get_extension (host.pl, CLAP_EXT_STATE);
+    std::vector<uint8_t> blob; size_t pos = 0;
+    clap_ostream_t os {}; os.ctx = &blob;
+    os.write = [] (const clap_ostream_t* o, const void* x, uint64_t n) -> int64_t { auto* v = (std::vector<uint8_t>*) o->ctx; v->insert (v->end(), (const uint8_t*) x, (const uint8_t*) x + n); return (int64_t) n; };
+    struct Reader { std::vector<uint8_t>& data; size_t& pos; } reader { blob, pos };
+    clap_istream_t is {}; is.ctx = &reader;
+    is.read = [] (const clap_istream_t* i, void* x, uint64_t n) -> int64_t { auto& r = *(Reader*) i->ctx; const size_t m = std::min<size_t> (n, r.data.size() - r.pos); std::memcpy (x, r.data.data() + r.pos, m); r.pos += m; return (int64_t) m; };
+    const bool saved = st && st->save (host.pl, &os);
+    auto other = settings; for (auto& c : other) c.value = c.value == 1 ? 0 : 0.8;
+    host.play (rate, other, {}, once, again, 0, { 512 });
+    const bool changed = ! same (again, 0);
+    const bool loaded = saved && st->load (host.pl, &is);
+    host.play (rate, {}, {}, once, again, 0, { 512 });
+    CHECK (changed && loaded && same (again, 0), ("Match, " + juce::String (rate) + " Hz: settings from a saved state play as when they were saved").toRawUTF8());
 }
 
 static int testClap (const char* path)
@@ -623,7 +796,8 @@ static int testClap (const char* path)
     if (matchRate > 0)
     {
         ClapDriver driver { pl, prm };
-        matchBlocks (driver, matchRate);
+        if (matchSwitch) { matchSwitching (driver, matchRate); matchOverTime (driver, matchRate); matchAfresh (driver, matchRate); }
+        else matchBlocks (driver, matchRate);
         driver.stop();
         pl->destroy (pl);
         entry->deinit();
@@ -853,8 +1027,9 @@ int main (int argc, char** argv)
         fixture = juce::File::getCurrentWorkingDirectory().getChildFile (argv[4]);
     }
     std::string kind = argv[1];
-    if (kind == "match")
+    if (kind == "match" || kind == "matchSwitch")
     {
+        matchSwitch = kind == "matchSwitch";
         matchRate = argc > 3 ? std::atoi (argv[3]) : 48000;
         kind = "clap";
     }

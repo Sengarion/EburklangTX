@@ -470,6 +470,39 @@ static void scopeIsMid()
     }
 }
 
+// Settings that a host restores while it plays (an undo, a preset): Match must go on as if its button had been pressed.
+static void matchRestored()
+{
+    constexpr int n = 4 * 48000 / 256 * 256, at = n / 2 / 256 * 256;
+    const Values values { { ParamIDs::autoGain, 0.0f }, { ParamIDs::input, 9.0f }, { ParamIDs::redOn, 1.0f }, { ParamIDs::red, 15.0f } };
+    const auto x = sine (n, 0.25f);
+    for (float before : { 0.0f, 1.0f })
+    {
+        auto play = [&] (bool restore)
+        {
+            EburklangTXAudioProcessor p;
+            for (auto& v : values) set (p, v.first, v.second);
+            juce::MemoryBlock state;
+            set (p, ParamIDs::loudMatch, 1.0f - before); p.getStateInformation (state);
+            set (p, ParamIDs::loudMatch, before);
+            p.setPlayConfigDetails (2, 2, 48000, 256); p.prepareToPlay (48000, 256);
+            std::vector<float> out; juce::AudioBuffer<float> b (2, 256); juce::MidiBuffer midi;
+            for (int i = 0; i < n; i += 256)
+            {
+                if (i == at && restore) p.setStateInformation (state.getData(), (int) state.getSize());
+                else if (i == at) set (p, ParamIDs::loudMatch, 1.0f - before);
+                for (int c = 0; c < 2; ++c) std::copy_n (x.data() + i, 256, b.getWritePointer (c));
+                p.processBlock (b, midi);
+                out.insert (out.end(), b.getReadPointer (0), b.getReadPointer (0) + 256);
+            }
+            return out;
+        };
+        const auto pressed = play (false), restored = play (true);
+        check (pressed == restored && std::abs (level (restored, at - 4800, 4800) - level (restored, n - 4800, 4800)) > 3.0,
+               juce::String ("settings restored while playing switch Match ") + (before > 0.5f ? "off" : "on") + " like its button");
+    }
+}
+
 static void meterPieces()
 {
     EburklangTXAudioProcessor p;
@@ -500,6 +533,7 @@ int main()
     reportOnce (true);
     reportOnce (false);
     meterPieces();
+    matchRestored();
     std::printf ("Harmonics drawer: both curves show the mid signal\n");
     scopeIsMid();
     constexpr int at = 48000;
