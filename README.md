@@ -16,6 +16,8 @@ A mastering saturation plugin for macOS, Windows and Linux (VST3 and CLAP), buil
 - **Tolerance** gives left and right small, fixed differences, like two real channels.
 - **Auto Gain** and **Match** keep the level steady, so you judge the colour and not the volume.
 - **Calibration**, **Blend**, **Mono** and 2x / 4x / 8x **oversampling** (4x by default).
+- **Harmonics drawer**: a tab at the bottom edge opens a live view of the clean signal and of what the plugin adds.
+- The window can be resized from 60 % to 200 %.
 
 Latency is 3653 samples at 48 kHz (76 ms) and is reported to the host. It is meant for mixing and mastering, not for playing live through it. The wiki explains [why it stays this high](https://github.com/Sengarion/EburklangTX/wiki/Oversampling-and-latency#why-the-latency-stays-this-high).
 
