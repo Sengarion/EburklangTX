@@ -437,7 +437,7 @@ void EburklangTXAudioProcessor::processActive (juce::AudioBuffer<float>& buffer)
         for (int c = 0; c < numCh; ++c) buffer.getWritePointer (c)[i] *= g;
     }
 
-    // Harmonics drawer: the clean twin and what the saturation added, both mono, measured right
+    // Harmonics drawer: the clean twin and what the saturation added, both (L+R)/2, measured right
     // here, after the input trim and the Cashmere / Zener and before Blend, output trim and
     // Match, so none of those move the picture (only what changes the drive does)
     if (analyse)

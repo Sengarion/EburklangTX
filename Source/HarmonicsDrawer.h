@@ -8,7 +8,8 @@
 // The Harmonics drawer: a tab at the bottom edge of the panel; clicked, the window grows downwards and
 // shows beneath the panel, live, the spectrum of the clean signal (grey: an exact clean twin
 // of the signal path) and of what Eburklang's saturation adds to it (amber: the engine's output minus
-// that twin). Both are taken after the input trim and the Cashmere / Zener, before Blend, the
+// that twin). Both are the mid signal, (left + right) / 2: of opposite sides only the added even
+// harmonics are left. Both are taken after the input trim and the Cashmere / Zener, before Blend, the
 // output trim and Match, so only what changes the drive moves the picture.
 // While open it asks the processor for the analysis (EburklangTXAudioProcessor::analysisOpen); closed,
 // nothing is computed anywhere.

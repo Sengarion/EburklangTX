@@ -243,7 +243,7 @@ HarmonicsDrawer::HarmonicsDrawer (EburklangTXAudioProcessor& p) : proc (p), view
 {
     addAndMakeVisible (view);
     setRepaintsOnMouseActivity (false);
-    setTooltip ("Harmonics: the signal clean and what Eburklang's saturation adds to it, live (before the Blend and the output trim)");
+    setTooltip ("Harmonics: the signal clean and what Eburklang's saturation adds to it, live. Left and right together, (L+R)/2, before the Blend and the output trim");
     open = proc.analysisOpen.load();
     view.setVisible (open);
     view.setRunning (open);

@@ -3,6 +3,7 @@
 // once, the reported latency is the real one, and invalid numbers in a saved state fall back to the defaults.
 #include <thread>
 #include "../Source/PluginProcessor.h"
+#include <complex>
 #include <cstdio>
 #include <limits>
 
@@ -426,6 +427,49 @@ static void reportOnce (bool openWindow)
 }
 
 // The CLAP wrapper cuts a block at automation events. The meters show the whole block, not its last piece.
+// The Harmonics drawer's two curves are made from the mid signal, (left + right) / 2, of the clean sound and of
+// what the saturation adds. So sound on one side reads 6 dB lower, and of opposite sides only the even harmonics are left.
+static void scopeIsMid()
+{
+    constexpr int n = 48000, last = 4800;   // 0.1 s, full cycles of 1 kHz
+    struct Curves { std::vector<float> clean, added; };
+    auto curves = [&] (float left, float right)
+    {
+        EburklangTXAudioProcessor p;
+        for (auto& v : Values { { ParamIDs::redOn, 1.0f }, { ParamIDs::blueOn, 1.0f }, { ParamIDs::red, 20.0f }, { ParamIDs::blue, 20.0f }, { ParamIDs::tolerance, 0.0f }, { ParamIDs::depth, 0.0f } }) set (p, v.first, v.second);
+        p.analysisOpen = true;
+        p.setPlayConfigDetails (2, 2, 48000.0, 512);
+        p.prepareToPlay (48000.0, 512);
+        const auto x = sine (n, 0.5f);
+        juce::AudioBuffer<float> b (2, 512); juce::MidiBuffer midi;
+        for (int i = 0; i + 512 <= n; i += 512)
+        {
+            for (int k = 0; k < 512; ++k) { b.setSample (0, k, left * x[(size_t) (i + k)]); b.setSample (1, k, right * x[(size_t) (i + k)]); }
+            p.processBlock (b, midi);
+        }
+        Curves c { std::vector<float> (last), std::vector<float> (last) };
+        check (p.copyScope (c.clean.data(), c.added.data(), last) == last, "the curves' signals are there");
+        return c;
+    };
+    auto harmonic = [] (const std::vector<float>& x, int k)   // dB of the k-th harmonic of 1 kHz
+    {
+        std::complex<double> s = 0;
+        for (int i = 0; i < last; ++i) s += (double) x[(size_t) i] * std::polar (1.0, -juce::MathConstants<double>::twoPi * k * i / 48.0);
+        return 20.0 * std::log10 (std::abs (s) * 2.0 / last + 1.0e-12);
+    };
+    const auto equal = curves (1, 1), opposite = curves (1, -1), left = curves (1, 0);
+    const double whole = level (equal.clean, 0, last), added = level (equal.added, 0, last);
+    const double one = level (left.clean, 0, last) - whole, oneAdded = level (left.added, 0, last) - added;
+    check (std::abs (whole - 20.0 * std::log10 (0.5 / std::sqrt (2.0))) < 0.05, "equal sides: the clean curve is the signal, " + juce::String (whole, 2) + " dB RMS");
+    check (std::abs (one + 6.02) < 0.05 && std::abs (oneAdded + 6.02) < 0.05, "left only: clean " + juce::String (one, 2) + " dB, added " + juce::String (oneAdded, 2) + " dB re equal sides");
+    check (level (opposite.clean, 0, last) - whole < -100.0, "opposite sides: the clean curve is gone, " + juce::String (level (opposite.clean, 0, last) - whole, 1) + " dB");
+    for (int k : { 2, 3 })
+    {
+        const double d = harmonic (opposite.added, k) - harmonic (equal.added, k);
+        check (k == 2 ? std::abs (d) < 0.1 : d < -60.0, "opposite sides: harmonic " + juce::String (k) + " of the added curve " + juce::String (d, 1) + " dB re equal sides");
+    }
+}
+
 static void meterPieces()
 {
     EburklangTXAudioProcessor p;
@@ -456,6 +500,8 @@ int main()
     reportOnce (true);
     reportOnce (false);
     meterPieces();
+    std::printf ("Harmonics drawer: both curves show the mid signal\n");
+    scopeIsMid();
     constexpr int at = 48000;
     auto steady = [] (const Swing& s) { return s.lowest > -0.1 && s.highest < 0.1; };
 

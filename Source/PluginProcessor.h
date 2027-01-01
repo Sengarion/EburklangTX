@@ -100,7 +100,7 @@ public:
     float calibrationDriveDb() const noexcept { return kCalNeutral - pCal->load(); }
 
     // Harmonics drawer. The editor sets analysisOpen while the drawer is open (kept while the plugin
-    // is loaded, not saved). The audio thread then writes, mono, the engine's clean twin and what its
+    // is loaded, not saved). The audio thread then writes, as (L+R)/2, the engine's clean twin and what its
     // nonlinear stages added (both after the input trim, before Blend, output trim and
     // Match) into a ring; copyScope() gives the editor the latest n samples of both. Overrun frames are discarded.
     std::atomic<bool> analysisOpen { false };
