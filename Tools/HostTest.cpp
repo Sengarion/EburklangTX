@@ -23,6 +23,7 @@
 static juce::File fixture;
 static bool capture = false;
 static int matchRate = 0;   // only the Match tests, at this rate
+static bool startOnly = false;     // only what happens at the very start
 static bool matchSwitch = false;   // those that switch it on and off, and its level over time
 static int fails = 0;
 #define CHECK(c, msg) do { if (c) std::printf ("  ok    %s\n", msg); else { std::printf ("  FAIL  %s\n", msg); ++fails; } } while (0)
@@ -338,6 +339,11 @@ struct ClapDriver
     std::vector<clap_event_param_value_t> list {};
     std::vector<float> right {};             // the right channel of the last render
     int resetAt = -1;                        // play() resets the plugin before this sample (the start of a block)
+    // How the settings reach the plugin: before it is activated, or afterwards, when it was activated with `other`:
+    // as a loaded state, flushed, as events at sample 0 of the first block, or in a process call without audio
+    enum class Arrive { early, state, flush, sample0, emptyCall } arrive = Arrive::early;
+    std::vector<TimedChange> other {};
+    juce::MemoryBlock saved {};
 
     clap_param_info_t find (const char* name) const
     {
@@ -373,7 +379,7 @@ struct ClapDriver
         for (auto& c : out) c.assign ((size_t) total, 0.0f);
         auto failed = [&] (const char* why) { stop(); CHECK (false, why); for (auto& c : out) std::fill (c.begin(), c.end(), 0.0f); };
         stop();
-        list.clear(); for (auto& c : settings) add (c, 0);
+        list.clear(); for (auto& c : arrive == Arrive::early ? settings : other) add (c, 0);
         clap_input_events_t events {}; events.ctx = &list;
         events.size = [] (const clap_input_events_t* l) { return (uint32_t) static_cast<const std::vector<clap_event_param_value_t>*> (l->ctx)->size(); };
         events.get = [] (const clap_input_events_t* l, uint32_t i) { return &(*static_cast<const std::vector<clap_event_param_value_t>*> (l->ctx))[i].header; };
@@ -382,16 +388,25 @@ struct ClapDriver
         active = pl->activate (pl, rate, 1, 2048);
         if (! active) return failed ("CLAP render: the plugin activates");
         if (auto* l = (const clap_plugin_latency_t*) pl->get_extension (pl, CLAP_EXT_LATENCY)) latency = (int) l->get (pl);
+        if (arrive == Arrive::state) load();
         bool ok = true;
         std::thread ([&]   // as in a host: an audio thread of its own
         {
             ok = processing = pl->start_processing (pl);
             size_t turn = 0, next = 0;
+            if (ok && (arrive == Arrive::flush || arrive == Arrive::emptyCall))
+            {
+                list.clear(); for (auto& c : settings) add (c, 0);
+                clap_process_t none {}; none.in_events = &events; none.out_events = &oe; none.steady_time = -1;
+                if (arrive == Arrive::flush) prm->flush (pl, &events, &oe);
+                else ok = pl->process (pl, &none) != CLAP_PROCESS_ERROR;
+            }
             for (int at = 0; ok && at < total;)
             {
                 const int k = at < warm ? std::min (512, warm - at) : std::min (blocks[turn++ % blocks.size()], total - at);
                 if (at == resetAt) pl->reset (pl);
-                list.clear(); for (; next < changes.size() && changes[next].at < at + k; ++next) add (changes[next], at);
+                list.clear(); if (at == 0 && arrive == Arrive::sample0) for (auto& c : settings) add (c, 0);
+                for (; next < changes.size() && changes[next].at < at + k; ++next) add (changes[next], at);
                 float* i[2] { const_cast<float*> (in[0].data()) + at, const_cast<float*> (in[1].data()) + at }; float* o[2] { out[0].data() + at, out[1].data() + at };
                 clap_audio_buffer_t ib {}, ob {}; ib.data32 = i; ob.data32 = o; ib.channel_count = ob.channel_count = 2;
                 clap_process_t pr {}; pr.frames_count = (uint32_t) k; pr.audio_inputs = &ib; pr.audio_outputs = &ob;
@@ -422,6 +437,19 @@ struct ClapDriver
         play (48000.0, settings, changes, in, out, warm, blocks);
         right.assign (out[1].begin() + warm, out[1].end());
         return { out[0].begin() + warm, out[0].end() };
+    }
+    const clap_plugin_state_t* stateOf() const { return (const clap_plugin_state_t*) pl->get_extension (pl, CLAP_EXT_STATE); }
+    void save()
+    {
+        saved.reset();
+        clap_ostream_t out { &saved, [] (const clap_ostream_t* o, const void* data, uint64_t n) -> int64_t { static_cast<juce::MemoryBlock*> (o->ctx)->append (data, (size_t) n); return (int64_t) n; } };
+        CHECK (stateOf()->save (pl, &out) && ! saved.isEmpty(), "CLAP saves its state");
+    }
+    void load()
+    {
+        juce::MemoryInputStream from (saved, false);
+        clap_istream_t in { &from, [] (const clap_istream_t* i, void* data, uint64_t n) -> int64_t { return static_cast<juce::MemoryInputStream*> (i->ctx)->read (data, (int) std::min<uint64_t> (n, 8192)); } };
+        if (! stateOf()->load (pl, &in)) CHECK (false, "CLAP loads its state");
     }
     static double music (double seconds, size_t channel)
     {
@@ -746,6 +774,131 @@ static void matchAfresh (ClapDriver& host, int rate)
     CHECK (changed && loaded && same (again, 0), ("Match, " + juce::String (rate) + " Hz: settings from a saved state play as when they were saved").toRawUTF8());
 }
 
+// The names and values (0 to 1) of every control, far from each other, and what the host test's settings are replaced by
+static std::vector<TimedChange> startSettings (bool wanted)
+{
+    const double w = wanted ? 1.0 : 0.0, o = 1.0 - w;
+    return { { "Auto Gain", 0, 0 }, { "Input Trim", 0.55 * w + 0.2 * o, 0 }, { "Output Trim", 0.8 * w + 0.4 * o, 0 }, { "Blend", 0.7 * w + 0.35 * o, 0 }, { "Mono", o, 0 },
+             { "Calibration", 0.6 * w + 0.3 * o, 0 }, { "Red On", 1, 0 }, { "Blue On", w, 0 }, { "Link Red/Blue", 0, 0 }, { "Red", 0.9 * w + 0.3 * o, 0 }, { "Blue", 0.8 * w + 0.2 * o, 0 },
+             { "Drive", 0.7 * w + 0.4 * o, 0 }, { "Crystal Drive", w, 0 }, { "Depth", w, 0 }, { "Bias Memory", w, 0 }, { "Channel Tolerance", w, 0 }, { "Loudness Match", w, 0 }, { "Oversampling", 0.5 * w, 0 } };
+}
+// The first sample is as loud as the rest: a knock on top of bass, mids and highs, left and right apart.
+static Stereo startSound (int rate)
+{
+    Stereo in;
+    for (size_t c = 0; c < 2; ++c)
+        for (int i = 0; i < rate / 2; ++i)
+            in[c].push_back ((float) (0.5 * ClapDriver::music ((double) i / rate + 0.0031, c) + (i < rate / 2000 ? 0.3 : 0.0)));
+    return in;
+}
+
+// Settings that arrive after activating, but before the first sample, count from the first sample. Later ones glide.
+static void startClap (ClapDriver& host)
+{
+    using Arrive = ClapDriver::Arrive;
+    const auto wanted = startSettings (true), other = startSettings (false);
+    auto later = [&] (int at) { auto c = wanted; for (auto& x : c) x.at = at; return c; };
+    for (int rate : { 48000, 44100, 96000, 192000 })
+    {
+        const auto in = startSound (rate);
+        Stereo early, late;
+        auto peak = [&] (const Stereo& a, const Stereo& b) { return apart (a[0], a[1], b[0], b[1]); };
+        host.arrive = Arrive::early; host.other.clear();
+        host.play (rate, wanted, {}, in, early, 0, { 512 });
+        host.save();
+        host.other = other;
+        for (auto [way, name] : { std::pair { Arrive::state, "state loaded" }, { Arrive::flush, "flushed" }, { Arrive::sample0, "events at sample 0" }, { Arrive::emptyCall, "call without audio" } })
+        {
+            host.arrive = way;
+            host.play (rate, wanted, {}, in, late, 0, { 512 });
+            CHECK (late == early, (juce::String (rate) + " Hz, " + name + ": the same from the first sample (" + juce::String (peak (late, early), 1) + " dBFS)").toRawUTF8());
+        }
+        if (rate != 48000) continue;
+        {   // of several values at sample 0, the last counts
+            auto twice = other; twice.insert (twice.end(), wanted.begin(), wanted.end());
+            host.arrive = Arrive::sample0;
+            host.play (rate, twice, {}, in, late, 0, { 512 });
+            CHECK (late == early, "two values at sample 0: the last counts, from the first sample");
+        }
+        host.arrive = Arrive::early;
+        for (int at : { 1, 300, 5000 })
+        {
+            Stereo whole, pieces;
+            host.play (rate, other, later (at), in, whole, 0, { 512 });
+            host.play (rate, other, later (at), in, pieces, 0, { 37, 1, 2048 });
+            const double blocks = peak (whole, pieces), jump = peak (whole, early);
+            CHECK (blocks <= -120.0, (juce::String ("events at sample ") + juce::String (at) + ": the same in other blocks (" + juce::String (blocks, 1) + " dBFS)").toRawUTF8());
+            CHECK (jump > -20.0, (juce::String ("events at sample ") + juce::String (at) + ": they glide, and nothing starts early (" + juce::String (jump, 1) + " dBFS from the start)").toRawUTF8());
+        }
+    }
+}
+
+// The same with the VST3, through JUCE's host: the state, or the controls, arrive after preparing.
+static int startVst3 (const juce::String& path)
+{
+    juce::ScopedJuceInitialiser_GUI init;
+    juce::VST3PluginFormat fmt;
+    juce::OwnedArray<juce::PluginDescription> found;
+    fmt.findAllTypesForFile (found, path);
+    CHECK (found.size() == 1, "VST3 bundle exposes one plugin");
+    if (found.isEmpty()) return 1;
+    auto create = [&]
+    {
+        juce::String error;
+        auto p = fmt.createInstanceFromDescription (*found[0], 48000.0, 512, error);
+        if (p == nullptr) CHECK (false, "instantiates");
+        return p;
+    };
+    auto set = [] (juce::AudioPluginInstance& p, const std::vector<TimedChange>& values)
+    {
+        for (auto& v : values)
+            for (auto* q : p.getParameters())
+                if (q->getName (64) == v.name) q->setValueNotifyingHost ((float) v.value);
+    };
+    const auto wanted = startSettings (true), other = startSettings (false);
+    juce::MemoryBlock states[2];
+    for (int i = 0; i < 2; ++i)
+    {
+        auto p = create(); if (! p) return 1;
+        p->setPlayConfigDetails (2, 2, 48000, 512); p->prepareToPlay (48000, 512);
+        set (*p, i == 0 ? wanted : other);
+        juce::AudioBuffer<float> b (2, 512); b.clear(); juce::MidiBuffer midi; p->processBlock (b, midi);   // takes the values in
+        p->getStateInformation (states[i]);
+    }
+    for (int rate : { 48000, 44100, 96000 })
+    {
+        const auto in = startSound (rate);
+        auto play = [&] (juce::AudioPluginInstance& p)
+        {
+            Stereo out; juce::AudioBuffer<float> b (2, 512); juce::MidiBuffer midi;
+            for (int i = 0; i + 512 <= (int) in[0].size(); i += 512)
+            {
+                for (int c = 0; c < 2; ++c) b.copyFrom (c, 0, in[(size_t) c].data() + i, 512);
+                p.processBlock (b, midi);
+                for (int c = 0; c < 2; ++c) out[(size_t) c].insert (out[(size_t) c].end(), b.getReadPointer (c), b.getReadPointer (c) + 512);
+            }
+            return out;
+        };
+        Stereo early;
+        for (int way = 0; way < 4; ++way)   // before preparing; then after it: the state, the controls, the state after playing and a reset
+        {
+            auto p = create(); if (! p) return 1;
+            const auto& first = states[way == 0 ? 0 : 1];
+            p->setStateInformation (first.getData(), (int) first.getSize());
+            p->setNonRealtime (way == 2);
+            p->setPlayConfigDetails (2, 2, rate, 512); p->prepareToPlay (rate, 512);
+            if (way == 3) { play (*p); p->reset(); }
+            if (way == 2) set (*p, wanted); else if (way != 0) p->setStateInformation (states[0].getData(), (int) states[0].getSize());
+            const auto out = play (*p);
+            p->releaseResources();
+            if (way == 0) { early = out; continue; }
+            const char* names[] { "", "state loaded", "controls set, offline", "state loaded after a reset" };
+            CHECK (out == early, (juce::String (rate) + " Hz, " + names[way] + ": the same from the first sample (" + juce::String (apart (out[0], out[1], early[0], early[1]), 1) + " dBFS)").toRawUTF8());
+        }
+    }
+    return 0;
+}
+
 static int testClap (const char* path)
 {
     static juce::DynamicLibrary lib;   // stays loaded until the end
@@ -793,9 +946,10 @@ static int testClap (const char* path)
     auto* prm = (const clap_plugin_params_t*) pl->get_extension (pl, CLAP_EXT_PARAMS);
     CHECK (prm && prm->count (pl) == 18, "expected CLAP parameter count");
 
-    if (matchRate > 0)
+    if (matchRate > 0 || startOnly)
     {
         ClapDriver driver { pl, prm };
+        if (startOnly) startClap (driver); else
         if (matchSwitch) { matchSwitching (driver, matchRate); matchOverTime (driver, matchRate); matchAfresh (driver, matchRate); }
         else matchBlocks (driver, matchRate);
         driver.stop();
@@ -1033,7 +1187,18 @@ int main (int argc, char** argv)
         matchRate = argc > 3 ? std::atoi (argv[3]) : 48000;
         kind = "clap";
     }
+    if (kind == "start")
+    {
+        startOnly = true;
+        kind = juce::String (argv[2]).contains (".vst3") ? "startVst3" : "clap";
+    }
     std::printf ("== %s: %s\n", kind.c_str(), argv[2]);
+    if (kind == "startVst3")
+    {
+        if (startVst3 (argv[2]) != 0 && fails == 0) ++fails;
+        std::printf ("%s (%d failures)\n", fails == 0 ? "PASS" : "FAIL", fails);
+        return fails == 0 ? 0 : 1;
+    }
     if (kind != "vst3" && kind != "clap") return 2;
     const int result = kind == "vst3" ? testVst3 (argv[2]) : testClap (argv[2]);
     if (result != 0 && fails == 0) ++fails;

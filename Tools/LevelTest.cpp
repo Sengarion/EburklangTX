@@ -522,9 +522,164 @@ static void meterPieces()
     check (std::abs (whole - 0.5f) < 0.01f && p.inPeak[0] == 0.0f, "Meters: a block cut in two shows its louder piece (" + juce::String (whole, 2) + "), the next block starts afresh");
 }
 
-int main()
+// What a host loads or sets between preparing the plugin and the first audio counts from the first sample: nothing has
+// sounded yet that a control could glide from. So the output is that of a plugin that had these settings when it was
+// prepared, bit for bit. With `report`, prints how far apart they are instead.
+static juce::String legacyStates;
+static int olderProjects = 0;
+enum class Start { state, controls, emptyBlocks, afterReset };
+static void firstBlock (bool report)
+{
+    using namespace ParamIDs;
+    struct Case { const char* name; Values values; bool opposite = false, bypassed = false; };
+    const Values colours { { redOn, 1 }, { blueOn, 1 }, { red, 27 }, { blue, 24 }, { harmonics, 20 }, { zener, 1 } };
+    auto with = [] (Values a, const Values& b) { a.insert (a.end(), b.begin(), b.end()); return a; };
+    const std::vector<Case> cases {
+        { "Match on, Output +12", { { autoGain, 0 }, { output, 12 }, { loudMatch, 1 } } },
+        { "Match on, Output -18", { { autoGain, 0 }, { output, -18 }, { loudMatch, 1 } } },
+        { "Match off, Output +6", { { autoGain, 0 }, { output, 6 }, { loudMatch, 0 } } },
+        { "Match on, colours", with (colours, { { autoGain, 0 }, { input, 9 }, { loudMatch, 1 } }) },
+        { "Match on, Blend dry", { { autoGain, 0 }, { output, 6 }, { mix, 0 }, { loudMatch, 1 } } },
+        { "Input +24, Output -24, linked", { { autoGain, 1 }, { input, 24 }, { output, -24 } } },
+        { "Input -12, Output +12, unlinked", { { autoGain, 0 }, { input, -12 }, { output, 12 } } },
+        { "Input +6 alone, linked", { { autoGain, 1 }, { input, 6 }, { output, 0 } } },
+        { "Mono, left and right opposite", { { mono, 1 } }, true },
+        { "Blend 0 %", { { mix, 0 }, { input, 6 } } },
+        { "Blend 50 %", { { mix, 50 }, { red, 30 } } },
+        { "Calibration -14", { { calibration, -14 }, { red, 20 } } },
+        { "Red 30", { { redOn, 1 }, { red, 30 }, { blueOn, 0 } } },
+        { "Blue 30", { { redOn, 0 }, { blueOn, 1 }, { blue, 30 } } },
+        { "Colours off, Crystal Drive, Drive 30", { { redOn, 0 }, { blueOn, 0 }, { zener, 1 }, { harmonics, 30 } } },
+        { "Depth, Red 15", { { redOn, 1 }, { red, 15 }, { depth, 1 } } },
+        { "Bias Memory, Blue 30", { { blueOn, 1 }, { blue, 30 }, { biasMemory, 1 } } },
+        { "Tolerance, Red and Blue", with (colours, { { tolerance, 1 } }) },
+        { "Oversampling 2x", with (colours, { { oversample, 0 } }) },
+        { "Oversampling 8x", with (colours, { { oversample, 2 } }) },
+        { "Bypass", with (colours, { { input, 6 } }), false, true },
+        { "Everything", with (colours, { { autoGain, 0 }, { input, 8 }, { output, 5 }, { mix, 70 }, { calibration, -18 }, { depth, 1 }, { biasMemory, 1 }, { tolerance, 1 }, { loudMatch, 1 }, { oversample, 2 } }) },
+    };
+    // What the plugin is prepared with instead: its defaults, or nearly everything different.
+    const Values busy { { autoGain, 0 }, { input, -6 }, { output, -9 }, { mix, 35 }, { mono, 1 }, { calibration, -24 }, { redOn, 1 }, { blueOn, 1 },
+                        { red, 8 }, { blue, 6 }, { harmonics, 12 }, { zener, 1 }, { depth, 1 }, { biasMemory, 1 }, { tolerance, 1 }, { loudMatch, 1 }, { oversample, 0 } };
+    int rate = 48000, block = 256;
+    int n = (report ? 3 : 1) * rate / block * block;
+    auto sample = [&rate] (int c, int i, bool opposite)   // at its loudest from the first sample on: a knock, bass, mids and highs
+    {
+        const double w = juce::MathConstants<double>::twoPi * i / rate;
+        const double x = (c == 0 || opposite ? 0.35 : 0.22) * std::cos (55 * w) + 0.15 * std::cos ((c == 0 || opposite ? 700 : 1900) * w)
+                       + 0.06 * std::cos (6100 * w) + (i < 24 ? 0.3 : 0.0);
+        return (float) (opposite && c == 1 ? -x : x);
+    };
+    auto defaults = [] (EburklangTXAudioProcessor& p) { Values v; for (auto* q : p.getParameters()) if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (q)) v.push_back ({ nullptr, r->convertFrom0to1 (r->getDefaultValue()) }); return v; };
+    auto setAll = [&] (EburklangTXAudioProcessor& p, const Values& values)   // the defaults, then these. Auto Gain last, as it links the trims.
+    {
+        set (p, autoGain, 0);
+        const auto standard = defaults (p);
+        size_t k = 0;
+        for (auto* q : p.getParameters()) if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (q)) { const float v = standard[k++].second; if (r->paramID != autoGain) r->setValueNotifyingHost (r->convertTo0to1 (v)); }
+        float linked = 1;
+        for (auto& v : values) if (juce::String (v.first) == autoGain) linked = v.second; else set (p, v.first, v.second);
+        set (p, autoGain, linked);
+    };
+    using Sound = std::array<std::vector<float>, 2>;
+    auto play = [&] (EburklangTXAudioProcessor& p, const Case& c, int length)
+    {
+        Sound out; juce::AudioBuffer<float> b (2, block); juce::MidiBuffer midi;
+        for (int i = 0; i < length; i += block)
+        {
+            for (int ch = 0; ch < 2; ++ch) for (int k = 0; k < block; ++k) b.setSample (ch, k, sample (ch, i + k, c.opposite));
+            if (c.bypassed) p.processBlockBypassed (b, midi); else p.processBlock (b, midi);
+            for (int ch = 0; ch < 2; ++ch) out[(size_t) ch].insert (out[(size_t) ch].end(), b.getReadPointer (ch), b.getReadPointer (ch) + block);
+        }
+        return out;
+    };
+    auto prepare = [&] (EburklangTXAudioProcessor& p) { p.setPlayConfigDetails (2, 2, rate, block); p.prepareToPlay (rate, block); };
+    const std::pair<Start, const char*> ways[] { { Start::state, "state loaded" }, { Start::controls, "controls set" }, { Start::emptyBlocks, "empty blocks around it" }, { Start::afterReset, "after a reset" } };
+    std::printf ("Settings that arrive between preparing and the first audio\n");
+    if (report) std::printf ("  Largest difference in dBFS in the first 20, 50, 200, 500 ms and 3 s after the latency, and RMS re the sound (3 s)\n");
+    for (auto& c : cases)
+    {
+        juce::MemoryBlock state; Sound reference; int latency = 0;
+        {
+            EburklangTXAudioProcessor p; setAll (p, c.values); p.getStateInformation (state);
+            EburklangTXAudioProcessor q; q.setStateInformation (state.getData(), (int) state.getSize());
+            prepare (q); latency = q.getLatencySamples(); reference = play (q, c, n);
+        }
+        juce::String wrong;
+        for (const auto& [way, name] : ways)
+            for (bool fromBusy : { false, true })
+            {
+                EburklangTXAudioProcessor p; juce::AudioBuffer<float> nothing (2, 0); juce::MidiBuffer midi;
+                setAll (p, fromBusy ? busy : Values {}); prepare (p);
+                if (way == Start::afterReset) { play (p, { "", {} }, rate / 2 / block * block); p.reset(); }
+                if (way == Start::emptyBlocks) p.processBlock (nothing, midi);
+                if (way == Start::controls) setAll (p, c.values); else p.setStateInformation (state.getData(), (int) state.getSize());
+                if (way == Start::emptyBlocks) p.processBlock (nothing, midi);
+                const auto late = play (p, c, n);
+                double peak[5] {}, error = 0, sound = 0;
+                const int ends[] { 20, 50, 200, 500, 3000 };
+                for (size_t ch = 0; ch < 2; ++ch)
+                    for (int i = 0; i < n; ++i)
+                    {
+                        const double d = std::abs ((double) late[ch][(size_t) i] - reference[ch][(size_t) i]);
+                        for (int k = 0; k < 5; ++k) if (i < latency + ends[k] * 48) peak[k] = juce::jmax (peak[k], d);
+                        error += d * d; sound += (double) reference[ch][(size_t) i] * reference[ch][(size_t) i];
+                    }
+                if (error > 0) wrong << (wrong.isEmpty() ? "" : "; ") << name << (fromBusy ? " (from other settings)" : " (from the defaults)");
+                if (! report) continue;
+                auto db = [] (double x) { return 20.0 * std::log10 (x + 1.0e-10); };
+                std::printf ("  %-38s %-24s %-9s", c.name, name, fromBusy ? "other" : "defaults");
+                if (error == 0) { std::printf (" identical\n"); continue; }
+                for (double x : peak) std::printf (" %6.1f", db (x));
+                std::printf ("  RMS %6.1f\n", 10.0 * std::log10 (error / sound));
+            }
+        if (! report) check (wrong.isEmpty(), juce::String (c.name) + (wrong.isEmpty() ? "" : ": differs, " + wrong));
+    }
+    if (report) return;
+
+    // Other sample rates and block sizes, a saved Output that Auto Gain still had to move, and older projects
+    auto same = [&] (const juce::MemoryBlock& state, const juce::String& what)
+    {
+        EburklangTXAudioProcessor early, late;
+        early.setStateInformation (state.getData(), (int) state.getSize()); prepare (early);
+        setAll (late, busy); prepare (late); late.setStateInformation (state.getData(), (int) state.getSize());
+        check (play (early, { "", {} }, n) == play (late, { "", {} }, n), what);
+    };
+    juce::MemoryBlock everything, owed;
+    { EburklangTXAudioProcessor p; setAll (p, cases.back().values); p.getStateInformation (everything); }
+    for (auto [r, b] : { std::pair { 44100, 37 }, { 48000, 1 }, { 88200, 441 }, { 96000, 1024 }, { 176400, 64 }, { 192000, 2048 } })
+    {
+        rate = r; block = b; n = juce::jmax (1, r / 2 / b) * b;
+        same (everything, "Everything, " + juce::String (r) + " Hz, blocks of " + juce::String (b));
+    }
+    rate = 48000; block = 256; n = rate / block * block;
+    {   // saved before the timer told the host where Auto Gain put Output, Auto Gain off by then
+        EburklangTXAudioProcessor p; setAll (p, { { autoGain, 1 } });
+        set (p, input, 9); set (p, autoGain, 0); p.getStateInformation (owed);
+        const auto xml = juce::AudioProcessor::getXmlFromBinary (owed.getData(), (int) owed.getSize());
+        check (xml != nullptr && xml->hasAttribute ("pendingOutput"), "a state with a pending Output");
+        same (owed, "Pending Output");
+    }
+    for (const auto& file : juce::File (legacyStates).findChildFiles (juce::File::findFiles, false))
+    {
+        juce::MemoryBlock state;
+        if (const auto xml = juce::parseXML (file)) juce::AudioProcessor::copyXmlToBinary (*xml, state);
+        if (EburklangTXAudioProcessor p; p.restoreState (state.getData(), (int) state.getSize()))
+        { same (state, "Older project " + file.getFileName()); ++olderProjects; }
+    }
+    check (olderProjects > 0, juce::String (olderProjects) + " older projects read");
+}
+
+int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI init;
+    if (argc > 1)   // "start <folder with older states>" or "startReport"
+    {
+        legacyStates = argc > 2 ? juce::File::getCurrentWorkingDirectory().getChildFile (argv[2]).getFullPathName() : juce::String();
+        firstBlock (juce::String (argv[1]) == "startReport");
+        std::printf ("%s\n", fails ? "FAIL" : "PASS");
+        return fails != 0;
+    }
     repeatedMoves();
     trimMoves();
     trimOrder();
