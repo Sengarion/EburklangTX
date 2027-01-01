@@ -137,6 +137,7 @@ private:
     void repaintPanel (juce::Rectangle<int> logical);   // repaint() for an area in panel (unscaled) units
     float uiScale = 1.0f;     // window size / the panel's 1100 x 420 design size
     int resizeSettle = 0;     // frames until a resize counts as finished (then images are rescaled exactly)
+    void setWindowSize (float scale);   // the panel, and the drawer beneath it while open
     void syncLinked (juce::Slider& from, juce::Slider& to);
     void stepCashmere();
     bool redOn() const, blueOn() const;
@@ -163,7 +164,7 @@ private:
     CalibrationLabel calLabel { *proc.apvts.getParameter (ParamIDs::calibration) };
     eburklangtx::SaturationOnset onset;   // background thread: where the current settings start to saturate
     juce::TooltipWindow tooltips { this, 700 };
-    HarmonicsDrawer drawer { proc };   // on top of everything; slides up from the bottom edge
+    HarmonicsDrawer drawer { proc };   // its tab lies on the panel; open, it is beneath it
     float driveLed[2] { 0, 0 };
 
     juce::Image panelTexture;

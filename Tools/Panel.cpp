@@ -1,11 +1,92 @@
-// Draws the plugin's panel to an image without a host. Usage: EburklangPanel out.png|out.jpg [scale, 0.5 .. 3]
+// Draws the plugin's panel to an image without a host, and checks its layout.
+//   EburklangPanel out.png|out.jpg [scale, 0.5 .. 3] [drawer]    "drawer": with the Harmonics drawer open
+//   EburklangPanel test                                          the drawer opens beneath the panel (ctest panel.drawer)
 #include "../Source/PluginProcessor.h"
 #include "../Source/PluginEditor.h"
+#include <cstdio>
+
+static int fails = 0;
+static void check (bool ok, const juce::String& what)
+{
+    std::printf ("  %-90s %s\n", what.toRawUTF8(), ok ? "ok" : "FAIL");
+    fails += ! ok;
+}
+
+static HarmonicsDrawer& drawerOf (juce::AudioProcessorEditor& ed)
+{
+    for (auto* c : ed.getChildren()) if (auto* d = dynamic_cast<HarmonicsDrawer*> (c)) return *d;
+    std::printf ("no drawer\n"); std::exit (1);
+}
+
+// A click on the middle of the drawer's tab
+static void clickTab (HarmonicsDrawer& d)
+{
+    const juce::Point<float> at ((float) d.getWidth() * 0.5f, HarmonicsDrawer::kTabH * 0.5f);
+    const auto now = juce::Time::getCurrentTime();
+    if (d.hitTest ((int) at.x, (int) at.y))
+        d.mouseUp ({ juce::Desktop::getInstance().getMainMouseSource(), at, juce::ModifierKeys::leftButtonModifier, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, &d, &d, now, at, now, 1, false });
+}
+
+// Where everything except the drawer (and JUCE's own resize corner and tooltips) is in the window
+static std::vector<juce::Rectangle<int>> controls (juce::AudioProcessorEditor& ed)
+{
+    std::vector<juce::Rectangle<int>> r;
+    for (auto* c : ed.getChildren())
+        if (c->isVisible() && c != &drawerOf (ed) && dynamic_cast<juce::ResizableCornerComponent*> (c) == nullptr && dynamic_cast<juce::TooltipWindow*> (c) == nullptr)
+            r.push_back (ed.getLocalArea (c, c->getLocalBounds()));
+    return r;
+}
+
+static int test()
+{
+    EburklangTXAudioProcessor proc;
+    proc.setPlayConfigDetails (2, 2, 48000.0, 512);
+    proc.prepareToPlay (48000.0, 512);
+    for (float scale : { 0.6f, 1.0f, 1.37f, 2.0f })
+    {
+        const auto at = juce::String (juce::roundToInt (scale * 100)) + " %: ";
+        proc.uiScale = scale;
+        std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditorAndMakeActive());
+        const auto closed = ed->getLocalBounds();
+        const auto before = controls (*ed);
+        auto& view = drawerOf (*ed).getView();
+
+        check (closed.getWidth() == juce::roundToInt (1100 * scale), at + "the window opens at the stored size");
+        clickTab (drawerOf (*ed));
+        const auto open = ed->getLocalBounds();
+        const auto shown = ed->getLocalArea (&view, view.getLocalBounds());
+        check (open.getWidth() == closed.getWidth() && open.getHeight() > closed.getHeight() * 1.4,
+               at + "opening makes the window taller, not wider (" + closed.toString() + " -> " + open.toString() + ")");
+        check (view.isShowing() == ed->isShowing() && shown.getY() >= closed.getBottom() && open.expanded (0, 1).contains (shown), at + "the spectrum is beneath the panel and inside the window");
+        bool clear = true; for (auto& r : before) clear &= ! r.intersects (shown);
+        check (clear && controls (*ed) == before, at + "no control is covered or moved");
+        check (proc.analysisOpen.load(), at + "the analysis runs while it is open");
+        const auto* limits = ed->getConstrainer();
+        check (std::abs (limits->getFixedAspectRatio() * open.getHeight() - open.getWidth()) < 2.0
+               && open.getHeight() <= limits->getMaximumHeight() && open.getHeight() >= limits->getMinimumHeight(), at + "the host may keep this size and scale it");
+
+        // as a host does when the window's edge is dragged, and back
+        const int w = juce::jlimit (limits->getMinimumWidth(), limits->getMaximumWidth(), juce::roundToInt (open.getWidth() * 1.1));
+        ed->setSize (w, juce::roundToInt (w / limits->getFixedAspectRatio()));
+        check (ed->getLocalArea (&view, view.getLocalBounds()).getBottom() <= ed->getHeight() + 1, at + "it scales with the window");
+        ed->setSize (open.getWidth(), open.getHeight());
+
+        proc.editorBeingDeleted (ed.get()); ed.reset();
+        ed.reset (proc.createEditorAndMakeActive());
+        check (ed->getLocalBounds() == open && drawerOf (*ed).isOpen(), at + "a window opened again is the same");
+        clickTab (drawerOf (*ed));
+        check (ed->getLocalBounds() == closed && controls (*ed) == before && ! proc.analysisOpen.load(), at + "closing brings back the old size");
+        proc.editorBeingDeleted (ed.get()); ed.reset();
+    }
+    std::printf (fails ? "FAIL (%d)\n" : "PASS\n", fails);
+    return fails ? 1 : 0;
+}
 
 int main (int argc, char** argv)
 {
     if (argc < 2) return 2;
     juce::ScopedJuceInitialiser_GUI init;
+    if (juce::String (argv[1]) == "test") return test();
     EburklangTXAudioProcessor proc;
     proc.setPlayConfigDetails (2, 2, 48000.0, 512);
     proc.prepareToPlay (48000.0, 512);
@@ -14,7 +95,23 @@ int main (int argc, char** argv)
     set (ParamIDs::blueOn, 1.0f);
     set (ParamIDs::red, 18.0f);
     set (ParamIDs::blue, 22.0f);
+    const bool drawer = argc > 3 && juce::String (argv[3]) == "drawer";
+    proc.analysisOpen = drawer;
     std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditorAndMakeActive());
+    if (drawer)   // something to show: decaying harmonics of a low note
+    {
+        juce::AudioBuffer<float> b (2, 512); juce::MidiBuffer midi;
+        for (int k = 0; k < 80; ++k)
+        {
+            for (int i = 0; i < 512; ++i)
+            {
+                double s = 0; for (int h = 1; h < 60; ++h) s += std::sin (juce::MathConstants<double>::twoPi * 55.0 * h * (k * 512 + i) / 48000.0) / h;
+                for (int c = 0; c < 2; ++c) b.setSample (c, i, 0.25f * (float) s);
+            }
+            proc.processBlock (b, midi);
+        }
+        drawerOf (*ed).getView().updateNow();
+    }
     juce::MessageManager::getInstance()->runDispatchLoopUntil (500);
     const float scale = argc > 2 ? juce::jlimit (0.5f, 3.0f, juce::String (argv[2]).getFloatValue()) : 2.0f;
     const auto image = ed->createComponentSnapshot (ed->getLocalBounds(), true, scale);

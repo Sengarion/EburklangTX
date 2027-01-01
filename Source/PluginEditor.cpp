@@ -802,13 +802,22 @@ EburklangTXAudioProcessorEditor::EburklangTXAudioProcessorEditor (EburklangTXAud
     addAndMakeVisible (drawer);   // last: above every control
     // Scalable: the panel is laid out at 1100 x 420 and drawn through a transform (60 % to 200 %);
     // the size is kept with the session, and new windows open at the last size used
+    drawer.onToggle = [this] { setWindowSize (uiScale); };
+    const float sc = jlimit (0.6f, 2.0f, proc.uiScale.load());   // read first: every resized() stores the size
     setResizable (true, true);
-    setResizeLimits (roundToInt (kW * 0.6f), roundToInt (kH * 0.6f), kW * 2, kH * 2);
-    getConstrainer()->setFixedAspectRatio ((double) kW / (double) kH);
-    const float sc = jlimit (0.6f, 2.0f, proc.uiScale.load());
-    setSize (roundToInt (kW * sc), roundToInt (kH * sc));
+    setWindowSize (sc);
     updateEnablement();
     startTimerHz (30);
+}
+
+void EburklangTXAudioProcessorEditor::setWindowSize (float scale)
+{
+    // limits and shape first: some hosts check the new size against them at once
+    const int h = kH + drawer.extraHeight();
+    auto& limits = *getConstrainer();
+    limits.setSizeLimits (roundToInt (kW * 0.6f), roundToInt ((float) h * 0.6f), kW * 2, h * 2);
+    limits.setFixedAspectRatio ((double) kW / (double) h);
+    setSize (roundToInt ((float) kW * scale), roundToInt ((float) h * scale));
 }
 
 EburklangTXAudioProcessorEditor::~EburklangTXAudioProcessorEditor()
@@ -968,7 +977,7 @@ void EburklangTXAudioProcessorEditor::resized()
     meter.setBounds (secOutput.getX() + 16, 104, 74, 282);
     inMeter.setBounds (secInput.getX() + 8, 114, secInput.getWidth() - 16, 31);
     calLabel.setBounds (secInput.getX() + 6, 287, secInput.getWidth() - 12, 16);
-    drawer.place (40, kW - 80, kH);
+    drawer.place (kW, kH);
     place (outputKnob, secOutput.getRight() - 68, 182, 114);
     place (mixKnob,    secOutput.getRight() - 68, 330, 82);
 

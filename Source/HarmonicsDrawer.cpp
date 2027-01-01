@@ -131,7 +131,7 @@ void SpectrumView::analyse (bool smooth)
 
 juce::Rectangle<float> SpectrumView::plotArea() const
 {
-    return getLocalBounds().toFloat().withTrimmedLeft (40.0f).withTrimmedRight (16.0f).withTrimmedTop (30.0f).withTrimmedBottom (22.0f);
+    return getLocalBounds().toFloat().withTrimmedLeft (46.0f).withTrimmedRight (46.0f).withTrimmedTop (30.0f).withTrimmedBottom (22.0f);
 }
 
 float SpectrumView::xFor (double hz) const
@@ -244,63 +244,37 @@ HarmonicsDrawer::HarmonicsDrawer (EburklangTXAudioProcessor& p) : proc (p), view
     addAndMakeVisible (view);
     setRepaintsOnMouseActivity (false);
     setTooltip ("Harmonics: the signal clean and what Eburklang's saturation adds to it, live (before the Blend and the output trim)");
-    const bool open = proc.analysisOpen.load();
-    amount = target = open ? 1.0f : 0.0f;
+    open = proc.analysisOpen.load();
+    view.setVisible (open);
     view.setRunning (open);
 }
 
-void HarmonicsDrawer::place (int x, int width, int editorHeight)
+void HarmonicsDrawer::place (int panelWidth, int panelHeight)
 {
-    baseX = x; baseW = width; editorH = editorHeight;
-    applyPosition();
-    view.setBounds (panelArea().reduced (5, 0).withTrimmedTop (5));
+    setBounds (0, panelHeight - kTabH, panelWidth, kTabH + extraHeight());
+    view.setBounds (panelArea().withTrimmedTop (1));
 }
 
-void HarmonicsDrawer::applyPosition()
+void HarmonicsDrawer::setOpen (bool shouldBeOpen)
 {
-    const int y = editorH - kTabH - roundToInt (amount * (float) kOpenHeight);
-    setBounds (baseX, y, baseW, kTabH + kOpenHeight);
-}
-
-void HarmonicsDrawer::setOpen (bool open, bool animate)
-{
-    const float t = open ? 1.0f : 0.0f;
-    if (t == target && (! animate || amount == t)) return;
-    target = t;
+    if (shouldBeOpen == open) return;
+    open = shouldBeOpen;
     proc.analysisOpen = open;
+    view.setVisible (open);
     view.setRunning (open);
-    if (animate)
-    {
-        from = amount;
-        animStart = Time::getMillisecondCounterHiRes();
-        startTimerHz (60);
-    }
-    else
-    {
-        amount = target;
-        applyPosition();
-    }
-    repaint (tabArea());
-}
-
-void HarmonicsDrawer::timerCallback()
-{
-    const double t = jlimit (0.0, 1.0, (Time::getMillisecondCounterHiRes() - animStart) / 180.0);
-    const float e = 1.0f - (float) std::pow (1.0 - t, 3.0);   // ease out
-    amount = from + (target - from) * e;
-    applyPosition();
-    if (t >= 1.0) stopTimer();
+    if (onToggle) onToggle();
+    repaint();
 }
 
 bool HarmonicsDrawer::hitTest (int x, int y)
 {
-    return tabArea().contains (x, y) || (amount > 0.0f && panelArea().contains (x, y));
+    return tabArea().contains (x, y) || panelArea().contains (x, y);
 }
 
 void HarmonicsDrawer::mouseUp (const MouseEvent& e)
 {
     if (tabArea().contains (e.getPosition()) && ! e.mouseWasDraggedSinceMouseDown())
-        setOpen (! isOpen(), true);
+        setOpen (! open);
 }
 
 void HarmonicsDrawer::paint (Graphics& g)
@@ -309,13 +283,11 @@ void HarmonicsDrawer::paint (Graphics& g)
     const auto tab = tabArea().toFloat();
     const Colour line = kLegend.withAlpha (0.45f);
 
-    // the drawer: dark, rounded top corners, white outline like the panel's sections
-    Path body;
-    body.addRoundedRectangle (panel.getX() + 0.5f, panel.getY() + 0.5f, panel.getWidth() - 1.0f, panel.getHeight() + 8.0f, 6.0f, 6.0f, true, true, false, false);
-    g.setColour (kPanelBg);
-    g.fillPath (body);
-    g.setColour (line);
-    g.strokePath (body, PathStrokeType (1.0f));
+    if (open)   // the line between the panel and the drawer; the view covers the rest
+    {
+        g.setColour (line);
+        g.fillRect (panel.withHeight (1.0f));
+    }
 
     // the tab, joined to the drawer's top edge
     Path t;
@@ -325,12 +297,12 @@ void HarmonicsDrawer::paint (Graphics& g)
     g.fillPath (t);
     g.setColour (line);
     g.strokePath (t, PathStrokeType (1.0f));
-    g.setColour (over ? kPanelBg.brighter (0.12f) : kPanelBg);   // open the outline under the tab
-    g.fillRect (tab.getX() + 1.0f, panel.getY() - 0.5f, tab.getWidth() - 2.0f, 2.0f);
+    g.setColour (over ? kPanelBg.brighter (0.12f) : kPanelBg);   // no line under the tab
+    g.fillRect (tab.getX() + 1.0f, tab.getBottom() - 0.5f, tab.getWidth() - 2.0f, 2.0f);
 
-    // chevron: up when closed, down when open
+    // chevron: down to open, up to close
     const float cx = tab.getCentreX(), cy = tab.getCentreY() + 1.0f, w = 9.0f, h = 3.5f;
-    const float dir = isOpen() ? 1.0f : -1.0f;
+    const float dir = open ? -1.0f : 1.0f;
     Path c;
     c.startNewSubPath (cx - w, cy - dir * h);
     c.lineTo (cx, cy + dir * h);
