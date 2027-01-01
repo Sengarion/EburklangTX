@@ -212,7 +212,7 @@ private:
     std::vector<float> calRamp;   // the calibration gains that belong to the engine's output, per sample (preparedBlock)
 
     // Loudness Match: K-weighted (BS.1770) power of the input (before the trim) and of the mixed
-    // output (before the output trim), each averaged over about 3 s; the output is scaled by the
+    // output (after the output trim), each averaged over about 3 s; the output is scaled by the
     // square root of their ratio (within +-12 dB, held while the input is near silence).
     struct KWeight { eburklangtx::Biquad shelf, hpf; float process (float x) noexcept { return (float) hpf.process (shelf.process (x)); } };
     std::array<KWeight, 2> kIn, kOut;
@@ -223,7 +223,7 @@ private:
     double loudShare = 0.0;                   // what one step counts in the averages
     int loudStep = 1, stepDone = 0;           // samples
     void resetMatch();
-    juce::SmoothedValue<float> loudAmount;   // 0..1, fades the correction in and out
+    juce::SmoothedValue<double> loudAmount;   // 0..1, fades the correction in and out. In float, 200 ms of small steps add up to an error and end in a jump.
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (EburklangTXAudioProcessor)
 };

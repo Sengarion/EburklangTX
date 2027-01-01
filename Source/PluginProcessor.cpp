@@ -163,7 +163,7 @@ void EburklangTXAudioProcessor::prepareToPlay (double sampleRate, int samplesPer
         inPower.assign ((size_t) preparedBlock, 0.0);
         resetMatch();
         loudAmount.reset (sampleRate, 0.2);
-        loudAmount.setCurrentAndTargetValue (pLoud->load() > 0.5f ? 1.0f : 0.0f);
+        loudAmount.setCurrentAndTargetValue (pLoud->load() > 0.5f ? 1.0 : 0.0);
     }
 
     for (int p = 0; p < eburklangtx::CashmereEngine::kNumPaths; ++p)
@@ -244,7 +244,7 @@ void EburklangTXAudioProcessor::reset()
             f.hpf.reset();
         }
     resetMatch();
-    loudAmount.setCurrentAndTargetValue (pLoud->load() > 0.5f ? 1.0f : 0.0f);
+    loudAmount.setCurrentAndTargetValue (pLoud->load() > 0.5f ? 1.0 : 0.0);
     initialiseRamps();
 }
 
@@ -491,8 +491,8 @@ void EburklangTXAudioProcessor::processActive (juce::AudioBuffer<float>& buffer)
     // This runs in steps of its own (5 ms), which go on from block to block: each step gives the gain the next
     // one glides to. So neither the host's block size nor a CLAP event in the middle of a block matters.
     {
-        loudAmount.setTargetValue (pLoud->load() > 0.5f ? 1.0f : 0.0f);
-        const bool heard = loudAmount.isSmoothing() || loudAmount.getTargetValue() > 0.0f;
+        loudAmount.setTargetValue (pLoud->load() > 0.5f ? 1.0 : 0.0);
+        const bool heard = loudAmount.isSmoothing() || loudAmount.getTargetValue() > 0.0;
         for (int i = 0; i < n; ++i)
         {
             stepIn += inPower[(size_t) i];
