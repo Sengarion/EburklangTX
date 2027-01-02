@@ -77,6 +77,12 @@ The knobs, buttons and panel were rendered with Blender from `Tools/ui/render_as
 *Ebur* comes from the Eburones, the ancient people of the region around Tongeren in Belgium, where the developer has his roots. *Klang* is German for
 sound: he now lives near Mount Rigi, in German-speaking Switzerland. **Belgian roots. Swiss precision.**
 
+## AI tools
+
+Eburklang TX is a human-supervised collaboration with AI tools. Most of the work was done with Claude (Anthropic), supported by GPT (OpenAI),
+which did reviews and assessments, and Gemini (Google), which gave occasional assessments and help with the signal processing.
+The decisions about sound, design and releases are the developer's.
+
 ## Licence
 
 Copyright (C) 2026 Holtackers Audio
