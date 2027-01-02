@@ -88,7 +88,7 @@ struct ColourInput
                 const double lo = std::min (smoothRed ? 2300.0 : 6000.0, rate * 0.5);
                 const double hi = std::min (smoothRed ? 5900.0 : 12000.0, rate * 0.5);
                 const double air = smoothRed ? 0.10 : 0.25;
-                const double roll = hi == lo ? lp (lo) : i == 0 ? (lo + hi) / rate
+                const double roll = juce::exactlyEqual (hi, lo) ? lp (lo) : i == 0 ? (lo + hi) / rate
                     : (std::cos (t * lo) - std::cos (t * hi)) / ((hi - lo) * t * kPi * i);
                 h = (i == 0 ? air : 0.0) + (1.0 - air) * roll - 0.56 * lp (892) - 0.44 * lp (1350);
             }

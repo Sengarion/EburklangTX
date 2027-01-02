@@ -65,6 +65,11 @@ APVTS::ParameterLayout EburklangTXAudioProcessor::createLayout()
     // Off by default, so sessions saved before it existed sound the same.
     p.push_back (std::make_unique<AudioParameterBool> (ParameterID { ParamIDs::depth, 1 }, "Depth", false));
 
+    // Blend Law (3.5.0): how Blend adds dry and wet (Blend.h). A parameter of its own and the last one, so automation
+    // lanes keep their meaning. Not automatable: a setup choice. Projects saved before it existed get Balanced.
+    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { ParamIDs::blendLaw, 1 }, "Blend Law",
+        StringArray { "Balanced", "Linear" }, 1, AudioParameterChoiceAttributes().withAutomatable (false)));
+
     return { p.begin(), p.end() };
 }
 
@@ -92,6 +97,7 @@ EburklangTXAudioProcessor::EburklangTXAudioProcessor()
     pLoud = apvts.getRawParameterValue (ParamIDs::loudMatch);
     pCal = apvts.getRawParameterValue (ParamIDs::calibration);
     pDepth = apvts.getRawParameterValue (ParamIDs::depth);
+    pBlendLaw = apvts.getRawParameterValue (ParamIDs::blendLaw);
     trims.store ({ pInput->load(), pOutput->load() });
     apvts.addParameterListener (ParamIDs::input, this);
     apvts.addParameterListener (ParamIDs::output, this);
@@ -181,7 +187,7 @@ void EburklangTXAudioProcessor::prepareToPlay (double sampleRate, int samplesPer
     bypassDelay.reset();
     bypassBuf.setSize (2, preparedBlock, false, false, true);
     bypassAmount.reset (sampleRate, 0.02);   // 20 ms fade in and out of bypass
-    for (auto* v : { &dryVol, &wetVol }) v->reset (sampleRate, 0.05);
+    blend.prepare (sampleRate);
     for (auto* gain : { &inGain, &outGain, &calGain }) gain->reset (sampleRate, 0.03);
     linkedInput.reset (sampleRate, 0.03);
     calRamp.assign ((size_t) preparedBlock, 1.0f);
@@ -192,6 +198,8 @@ void EburklangTXAudioProcessor::prepareToPlay (double sampleRate, int samplesPer
     powerWait.data.resize ((size_t) delay);
     initialiseRamps();
     bypassDelay.setDelay ((float) delay);
+    for (auto* m : { &inMeter, &outMeter }) m->prepare (sampleRate, juce::jmin (nch, 2));
+    meterSkip = delay;
     setLatencySamples (delay);
 }
 
@@ -206,9 +214,7 @@ void EburklangTXAudioProcessor::initialiseRamps()
         outPeak[c] = 0;
         led[c] = 0;
     }
-    const float mix = pMix->load() / 100.0f;
-    dryVol.setCurrentAndTargetValue (2.0f * juce::jmin (0.5f, 1.0f - mix));
-    wetVol.setCurrentAndTargetValue (2.0f * juce::jmin (0.5f, mix));
+    setBlend (true);
     calGain.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (calibrationDriveDb()));
     calWait.fill (calGain.getCurrentValue());
     powerWait.fill (0.0);
@@ -219,6 +225,11 @@ void EburklangTXAudioProcessor::initialiseRamps()
     inGain.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (levels.input));
     outGain.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (levels.output));
     monoAmount.setCurrentAndTargetValue (pMono->load() > 0.5f ? 1.0f : 0.0f);
+}
+
+void EburklangTXAudioProcessor::setBlend (bool atOnce) noexcept
+{
+    blend.set (juce::jlimit (0.0f, 1.0f, pMix->load() / 100.0f), pBlendLaw->load() > 0.5f, atOnce);
 }
 
 void EburklangTXAudioProcessor::resetMatch()
@@ -234,6 +245,8 @@ void EburklangTXAudioProcessor::reset()
     for (int i = 0; i < eburklangtx::CashmereEngine::kNumPaths; ++i)
         if (engine.isBuilt (i)) dryLines[(size_t) i].reset();
     bypassDelay.reset();
+    for (auto* m : { &inMeter, &outMeter }) m->interrupt();
+    meterSkip = getLatencySamples();
     for (auto* bank : { &kIn, &kOut })
         for (auto& f : *bank)
         {
@@ -317,6 +330,13 @@ void EburklangTXAudioProcessor::processChunk (juce::AudioBuffer<float>& buffer, 
     }
     bypassAmount.setTargetValue (bypassed ? 1.0f : 0.0f);
 
+    if (const auto asked = meterClears.load(); asked != metersCleared.load())
+    {
+        inMeter.clear(); outMeter.clear();
+        metersCleared = asked;
+    }
+    measure (inMeter, bypassBuf, numCh, n);
+
     processActive (buffer);
 
     if (bypassAmount.isSmoothing() || bypassAmount.getTargetValue() > 0.0f)
@@ -336,6 +356,16 @@ void EburklangTXAudioProcessor::processChunk (juce::AudioBuffer<float>& buffer, 
     }
     else
         bypassAmount.skip (n);
+
+    measure (outMeter, buffer, numCh, n);
+    meterSkip = juce::jmax (0, meterSkip - n);
+}
+
+void EburklangTXAudioProcessor::measure (eburklangtx::LoudnessMeter& meter, const juce::AudioBuffer<float>& b, int channels, int n) noexcept
+{
+    const int from = juce::jmin (meterSkip, n);
+    const float* x[2] { b.getReadPointer (0) + from, b.getReadPointer (channels > 1 ? 1 : 0) + from };
+    if (n > from) meter.process (x, n - from);
 }
 
 void EburklangTXAudioProcessor::processActive (juce::AudioBuffer<float>& buffer)
@@ -357,7 +387,7 @@ void EburklangTXAudioProcessor::processActive (juce::AudioBuffer<float>& buffer)
         if (linked != wasLinked)   // switched since the last block: only what the Output Trim answered was linked
             move = juce::jlimit (juce::jmin (0.0, move), juce::jmax (0.0, move), (double) seenTrims.output - levels.output);
         const double target = linkedInput.getTargetValue() + move;
-        if (levels.input != seenTrims.input || levels.output != seenTrims.output)
+        if (! juce::exactlyEqual (levels.input, seenTrims.input) || ! juce::exactlyEqual (levels.output, seenTrims.output))
         {   // A move can interrupt an earlier one. Start all ramps again together, or their sum strays on the way.
             inGain.setCurrentAndTargetValue (inGain.getCurrentValue());
             outGain.setCurrentAndTargetValue (outGain.getCurrentValue());
@@ -369,9 +399,7 @@ void EburklangTXAudioProcessor::processActive (juce::AudioBuffer<float>& buffer)
     seenTrims = levels;
     inGain.setTargetValue (juce::Decibels::decibelsToGain (levels.input));
     outGain.setTargetValue (juce::Decibels::decibelsToGain (levels.output));
-    const float mix = juce::jlimit (0.0f, 1.0f, pMix->load() / 100.0f);
-    dryVol.setTargetValue (2.0f * juce::jmin (0.5f, 1.0f - mix));
-    wetVol.setTargetValue (2.0f * juce::jmin (0.5f, mix));
+    setBlend (false);
 
     // Mono: crossfade each channel towards (L+R)/2 (also feeds the Blend's dry path)
     monoAmount.setTargetValue (mono ? 1.0f : 0.0f);
@@ -470,7 +498,7 @@ void EburklangTXAudioProcessor::processActive (juce::AudioBuffer<float>& buffer)
         const float* w = engine.lastFadeWeights();
         for (int i = 0; i < n; ++i)
         {
-            const float wv = wetVol.getNextValue(), dv = dryVol.getNextValue();
+            blend.advance();
             for (int c = 0; c < numCh; ++c)
             {
                 float d;
@@ -481,7 +509,7 @@ void EburklangTXAudioProcessor::processActive (juce::AudioBuffer<float>& buffer)
                     d = a + w[i] * (b - a);
                 }
                 float* y = buffer.getWritePointer (c);
-                y[i] = y[i] * wv + d * dv;
+                y[i] = blend.mix (d, y[i]);
             }
         }
     }
@@ -661,7 +689,7 @@ eburklangtx::Voicing EburklangTXAudioProcessor::currentVoicing() const
 //  2      oversampling 2x / 4x / 8x; Classic (Off/Red/Blue + Texture %) and Super (Cashmere In, Red,
 //         Blue, Harmonics, Zener) behind a Mode switch.
 //  3      one Cashmere section: Red On, Blue On, Red, Blue, Link, Harmonics, Zener.
-static constexpr int kStateVersion = 5;
+static constexpr int kStateVersion = 6;
 //  4      Low Latency (removed in 2.1.0), Channel Tolerance, Bias Memory, Loudness Match added. Older sessions get
 //         Channel Tolerance off (their sound unchanged); the others default to off anyway.
 //  5      Auto Gain links the trims instead of hiding a gain: the Output Trim now carries the make-up
@@ -669,6 +697,7 @@ static constexpr int kStateVersion = 5;
 //         sounds the same. The Blend's dry signal is now taken after the Input Trim: unchanged with
 //         Auto Gain on; with it off, Blend below 100 % and the Input Trim away from 0 the dry part
 //         now follows the Input Trim.
+//  6      Blend Law added. Older sessions get Balanced, the only law there was.
 
 // Maps a version < 3 state onto the Cashmere controls.
 static void migrateToCashmere (juce::ValueTree& tree)
@@ -813,6 +842,13 @@ bool EburklangTXAudioProcessor::restoreState (const void* data, int sizeInBytes)
                 tree.appendChild (t, nullptr);
             }
         }
+    }
+    if (! tree.getChildWithProperty ("id", ParamIDs::blendLaw).isValid())   // saved before version 6
+    {
+        juce::ValueTree t ("PARAM");
+        t.setProperty ("id", ParamIDs::blendLaw, nullptr);
+        t.setProperty ("value", 0.0f, nullptr);
+        tree.appendChild (t, nullptr);
     }
     restoring = true;
     apvts.replaceState (tree);

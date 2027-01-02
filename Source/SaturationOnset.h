@@ -133,8 +133,8 @@ private:
     static bool same (const Voicing& a, const Voicing& b) noexcept
     {
         for (int i = 0; i < Voicing::kNum; ++i)
-            if (a[i] != b[i]) return false;
-        return a.depth == b.depth && a.airSeconds == b.airSeconds && a.zones == b.zones && a.blueMix == b.blueMix && a.programReturns == b.programReturns && a.transformerReturn == b.transformerReturn && a.shaped == b.shaped && a.feedback == b.feedback && a.colours == b.colours;
+            if (! juce::exactlyEqual (a[i], b[i])) return false;
+        return a.depth == b.depth && juce::exactlyEqual (a.airSeconds, b.airSeconds) && a.zones == b.zones && juce::exactlyEqual (a.blueMix, b.blueMix) && a.programReturns == b.programReturns && juce::exactlyEqual (a.transformerReturn, b.transformerReturn) && a.shaped == b.shaped && a.feedback == b.feedback && a.colours == b.colours;
     }
 
     void run() override

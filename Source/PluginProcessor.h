@@ -3,6 +3,8 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_dsp/juce_dsp.h>
 #include "CashmereEngine.h"
+#include "Blend.h"
+#include "LoudnessMeter.h"
 #include "Voicings.h"
 
 namespace ParamIDs
@@ -26,6 +28,7 @@ namespace ParamIDs
     inline constexpr const char* loudMatch  = "loudMatch";
     inline constexpr const char* calibration = "calibration";
     inline constexpr const char* depth      = "depth";
+    inline constexpr const char* blendLaw   = "blendLaw";
 }
 
 class EburklangTXAudioProcessor : public juce::AudioProcessor, private juce::Timer, private juce::AudioProcessorValueTreeState::Listener
@@ -99,6 +102,17 @@ public:
     // how much hotter the engine is hit than the input meter shows (dB)
     float calibrationDriveDb() const noexcept { return kCalNeutral - pCal->load(); }
 
+    // Loudness and true peak of the host's own input (before Mono, the trim and everything else) and of the finished
+    // output (after Blend, trims, Match and bypass). The input is taken after the bypass delay, so both cover the same
+    // stretch of sound, to the sample. The reset empties both. Any thread; always measuring, also with the window closed.
+    struct Loudness { eburklangtx::LoudnessMeter::Reading in, out; };
+    Loudness loudness() const noexcept
+    {
+        if (meterClears.load() != metersCleared.load()) return {};
+        return { inMeter.read(), outMeter.read() };
+    }
+    void resetLoudness() noexcept { ++meterClears; }
+
     // Harmonics drawer. The editor sets analysisOpen while the drawer is open (kept while the plugin
     // is loaded, not saved). The audio thread then writes, as (L+R)/2, the engine's clean twin and what its
     // nonlinear stages added (both after the input trim, before Blend, output trim and
@@ -122,6 +136,10 @@ private:
     juce::AudioBuffer<float> bypassBuf;
     juce::SmoothedValue<float> bypassAmount;   // 0 = processing, 1 = bypassed
     bool firstBlock = true;
+    eburklangtx::LoudnessMeter inMeter, outMeter;
+    std::atomic<juce::uint32> meterClears { 0 }, metersCleared { 0 };   // asked for, and done by the audio thread
+    int meterSkip = 0;   // samples until the first input comes out of the emptied delay
+    void measure (eburklangtx::LoudnessMeter&, const juce::AudioBuffer<float>&, int channels, int n) noexcept;
     std::atomic<float> led[2] {};
     bool updateOptions();
     void initialiseRamps();
@@ -129,11 +147,12 @@ private:
     void timerCallback() override;
 
     // Blend's dry path: one delay per oversampling path, each matching that path's (fractional)
-    // latency, so a factor change fades the dry taps together with the wet. Same Thiran delay and
-    // "balanced" rule with 50 ms ramps as the juce::dsp::DryWetMixer it replaces.
+    // latency, so a factor change fades the dry taps together with the wet. Same Thiran delay as
+    // the juce::dsp::DryWetMixer it replaces. How the two are mixed: Blend.h.
     std::array<juce::dsp::DelayLine<float, juce::dsp::DelayLineInterpolationTypes::Thiran>, eburklangtx::CashmereEngine::kNumPaths> dryLines;
     juce::AudioBuffer<float> dryBuf;   // path p, channel c at p * 2 + c
-    juce::SmoothedValue<float> dryVol, wetVol;
+    eburklangtx::Blend blend;
+    void setBlend (bool atOnce) noexcept;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Multiplicative> inGain, outGain;
     // The engine delays the sound by its latency. Whatever has to match a level from before it waits
     // here for as long: Auto Gain's input moves, the inverse calibration, and Match's input power.
@@ -208,7 +227,7 @@ private:
     std::atomic<float>* pOs {}; std::atomic<float>* pMono {};
     std::atomic<float>* pTol {}; std::atomic<float>* pMem {}; std::atomic<float>* pLoud {};
     std::atomic<float>* pCal {};
-    std::atomic<float>* pDepth {};
+    std::atomic<float>* pDepth {}; std::atomic<float>* pBlendLaw {};
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Multiplicative> calGain;
     std::vector<float> calRamp;   // the calibration gains that belong to the engine's output, per sample (preparedBlock)
 

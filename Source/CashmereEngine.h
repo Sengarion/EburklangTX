@@ -111,7 +111,7 @@ struct Elliptic20k
 
     void design (double fs, double fPass = 19000.0)
     {
-        if (fs == designedFs) return;
+        if (juce::exactlyEqual (fs, designedFs)) return;
         designedFs = fs;
         active = fPass < 0.4 * fs;
         delaySeconds = 0.0;
@@ -648,7 +648,7 @@ public:
                 auto& s = ch[(size_t) c];
                 const auto* delta = added ? added->getChannelPointer ((size_t) c) + start : nullptr;
                 {
-                    if (s.aBand.designedFs != osFs) s.aBand.design (osFs);   // switched on since the last update
+                    if (! juce::exactlyEqual (s.aBand.designedFs, osFs)) s.aBand.design (osFs);   // switched on since the last update
                     const int factor = 1 << (osIndex + 1);
                     float* r = resid[(size_t) c].data();
                     float* cl = clean[(size_t) c].data();

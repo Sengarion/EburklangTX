@@ -111,6 +111,24 @@ private:
     float wheelAcc = 0.0f;
 };
 
+// How Blend adds dry and wet (Blend.h), under its knob: "LINEAR" or "BALANCED"; click for a menu.
+class BlendLawLabel : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    explicit BlendLawLabel (juce::RangedAudioParameter&);
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override { showMenu(); }
+    bool keyPressed (const juce::KeyPress&) override;
+    void focusGained (FocusChangeType) override { repaint(); }
+    void focusLost (FocusChangeType) override { repaint(); }
+    void mouseEnter (const juce::MouseEvent&) override { repaint(); }
+    void mouseExit (const juce::MouseEvent&) override { repaint(); }
+private:
+    void showMenu();
+    juce::ParameterAttachment attachment;
+    bool linear = true;
+};
+
 class ScribbleToggle : public juce::ToggleButton
 {
 public:
@@ -162,6 +180,7 @@ private:
     LedMeter meter;
     InputMeter inMeter;
     CalibrationLabel calLabel { *proc.apvts.getParameter (ParamIDs::calibration) };
+    BlendLawLabel lawLabel { *proc.apvts.getParameter (ParamIDs::blendLaw) };
     eburklangtx::SaturationOnset onset;   // background thread: where the current settings start to saturate
     juce::TooltipWindow tooltips { this, 700 };
     HarmonicsDrawer drawer { proc };   // its tab lies on the panel; open, it is beneath it

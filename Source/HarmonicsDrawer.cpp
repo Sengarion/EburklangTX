@@ -73,7 +73,7 @@ void SpectrumView::analyse (bool smooth)
 {
     const double sr = proc.getSampleRate();
     if (sr <= 0.0) return;
-    if (sr != rate || fft == nullptr) prepareFft (sr);
+    if (! exactlyEqual (sr, rate) || fft == nullptr) prepareFft (sr);
     if (proc.copyScope (bufOut.data(), bufAdd.data(), size) != size) return;
 
     const double binHz = rate / (double) size;
@@ -239,20 +239,25 @@ void SpectrumView::paint (Graphics& g)
 }
 
 // =============================================================================
-HarmonicsDrawer::HarmonicsDrawer (EburklangTXAudioProcessor& p) : proc (p), view (p)
+HarmonicsDrawer::HarmonicsDrawer (EburklangTXAudioProcessor& p) : proc (p), view (p), loudness (p)
 {
     addAndMakeVisible (view);
+    addAndMakeVisible (loudness);
     setRepaintsOnMouseActivity (false);
-    setTooltip ("Harmonics: the signal clean and what Eburklang's saturation adds to it, live. Left and right together, (L+R)/2, before the Blend and the output trim");
+    setTooltip ("Harmonics: the signal clean and what Eburklang's saturation adds to it, live. Left and right together, (L+R)/2, before the Blend and the output trim. Beside it: loudness and true peak of input and output");
     open = proc.analysisOpen.load();
     view.setVisible (open);
     view.setRunning (open);
+    loudness.setVisible (open);
+    loudness.setRunning (open);
 }
 
 void HarmonicsDrawer::place (int panelWidth, int panelHeight)
 {
     setBounds (0, panelHeight - kTabH, panelWidth, kTabH + extraHeight());
-    view.setBounds (panelArea().withTrimmedTop (1));
+    auto area = panelArea().withTrimmedTop (1);
+    loudness.setBounds (area.removeFromRight (kLoudnessWidth));
+    view.setBounds (area);
 }
 
 void HarmonicsDrawer::setOpen (bool shouldBeOpen)
@@ -262,6 +267,8 @@ void HarmonicsDrawer::setOpen (bool shouldBeOpen)
     proc.analysisOpen = open;
     view.setVisible (open);
     view.setRunning (open);
+    loudness.setVisible (open);
+    loudness.setRunning (open);
     if (onToggle) onToggle();
     repaint();
 }

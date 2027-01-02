@@ -246,7 +246,7 @@ static int testVst3 (const juce::String& path)
 
     auto params = p->getParameters();
     std::printf ("  %d parameters\n", params.size());
-    constexpr int expected = 18;
+    constexpr int expected = 19;
     CHECK (params.size() == expected || params.size() == expected + 1, "expected parameters plus optional host bypass");
     juce::MemoryBlock state; p->getStateInformation (state);
     const float orig = params[0]->getValue();
@@ -296,6 +296,9 @@ static int testVst3 (const juce::String& path)
                         match = std::abs (param->getValue() - item.second) < 0.0001f;
                 CHECK (match, item.first);
             }
+            if (! capture)   // saved before the Blend Law existed
+                for (auto* param : params)
+                    if (param->getName (64) == "Blend Law") CHECK (param->getValue() == 0.0f, "VST3: an older state keeps the balanced Blend");
         }
         CHECK (set ("Blend", 0), "set VST3 dry path");
         CHECK (! set ("Low Latency", 1.0f), "no Low Latency parameter (removed in 2.1.0)");
@@ -944,7 +947,7 @@ static int testClap (const char* path)
     auto* lat = (const clap_plugin_latency_t*) pl->get_extension (pl, CLAP_EXT_LATENCY);
     if (lat) std::printf ("  latency %u samples\n", lat->get (pl));
     auto* prm = (const clap_plugin_params_t*) pl->get_extension (pl, CLAP_EXT_PARAMS);
-    CHECK (prm && prm->count (pl) == 18, "expected CLAP parameter count");
+    CHECK (prm && prm->count (pl) == 19, "expected CLAP parameter count");
 
     if (matchRate > 0 || startOnly)
     {
@@ -1092,6 +1095,13 @@ static int testClap (const char* path)
                     }
                 CHECK (match, item.first);
             }
+            clap_param_info_t info {};
+            for (uint32_t i = 0; ! capture && i < prm->count (pl); ++i)   // saved before the Blend Law existed
+                if (prm->get_info (pl, i, &info) && ! std::strcmp (info.name, "Blend Law"))
+                {
+                    double value = -1;
+                    CHECK (prm->get_value (pl, info.id, &value) && value == 0.0, "CLAP: an older state keeps the balanced Blend");
+                }
         }
         CHECK (send ("Blend", 0), "set CLAP dry path");
         {

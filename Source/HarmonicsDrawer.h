@@ -3,6 +3,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <juce_dsp/juce_dsp.h>
 #include "PluginProcessor.h"
+#include "LoudnessView.h"
 
 // ---------------------------------------------------------------------------
 // The Harmonics drawer: a tab at the bottom edge of the panel; clicked, the window grows downwards and
@@ -53,7 +54,7 @@ public:
     explicit HarmonicsDrawer (EburklangTXAudioProcessor&);
 
     // The tab lies on the panel's bottom edge. Open, the drawer adds kOpenHeight beneath the panel.
-    static constexpr int kTabW = 66, kTabH = 18, kOpenHeight = 214;
+    static constexpr int kTabW = 66, kTabH = 18, kOpenHeight = 214, kLoudnessWidth = 320;
 
     void setOpen (bool);
     bool isOpen() const noexcept { return open; }
@@ -70,6 +71,7 @@ public:
     void mouseMove (const juce::MouseEvent&) override { repaint (tabArea()); }
 
     SpectrumView& getView() noexcept { return view; }
+    LoudnessView& getLoudness() noexcept { return loudness; }
 
 private:
     juce::Rectangle<int> tabArea() const { return { (getWidth() - kTabW) / 2, 0, kTabW, kTabH }; }
@@ -77,5 +79,6 @@ private:
 
     EburklangTXAudioProcessor& proc;
     SpectrumView view;
+    LoudnessView loudness;
     bool open = false;
 };

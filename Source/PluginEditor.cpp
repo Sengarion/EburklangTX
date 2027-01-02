@@ -513,7 +513,7 @@ CalibrationLabel::CalibrationLabel (RangedAudioParameter& p)
 void CalibrationLabel::set (float v)
 {
     v = jlimit (-30.0f, -10.0f, (float) std::round (v));
-    if (v != value) attachment.setValueAsCompleteGesture (v);
+    if (! exactlyEqual (v, value)) attachment.setValueAsCompleteGesture (v);
 }
 
 void CalibrationLabel::paint (Graphics& g)
@@ -567,6 +567,61 @@ void CalibrationLabel::showMenu()
     m.showMenuAsync (PopupMenu::Options().withTargetComponent (this));
 }
 
+// -----------------------------------------------------------------------------
+BlendLawLabel::BlendLawLabel (RangedAudioParameter& p)
+    : attachment (p, [this] (float v)
+      {
+          linear = v > 0.5f;
+          setTitle (String ("Blend law, ") + (linear ? "linear" : "balanced"));
+          repaint();
+      }, nullptr)
+{
+    attachment.sendInitialUpdate();
+    setWantsKeyboardFocus (true);
+    setMouseCursor (MouseCursor::PointingHandCursor);
+    setTooltip ("How Blend adds dry and wet. Linear: the two shares always make 100 %, so the level stays. Balanced: both in full "
+                "in the middle, up to 6 dB louder at 50 %; projects from before version 3.5.0 use it");
+}
+
+void BlendLawLabel::paint (Graphics& g)
+{
+    const bool hot = isMouseOver() || hasKeyboardFocus (false);
+    const auto r = getLocalBounds().toFloat();
+    if (hasKeyboardFocus (false))
+    {
+        g.setColour (kLegend);
+        g.drawRoundedRectangle (r.reduced (0.5f), 2.0f, 1.0f);
+    }
+    const Colour c = linear ? kLegend.withAlpha (hot ? 0.95f : 0.62f) : Colour (0xffffb347).withAlpha (hot ? 1.0f : 0.85f);
+    const String text = linear ? "LINEAR" : "BALANCED";
+    engrave (g, text, r.withTrimmedRight (10.0f), 9.5f, Justification::centred, c);
+    const float w = GlyphArrangement::getStringWidth (Font (FontOptions (9.5f, Font::bold)).withExtraKerningFactor (0.12f), text);
+    const float x = r.getCentreX() + w * 0.5f, y = r.getCentreY();   // the caret: it's a menu
+    Path tri; tri.addTriangle (x, y - 1.5f, x + 5.0f, y - 1.5f, x + 2.5f, y + 1.5f);
+    g.setColour (c); g.fillPath (tri);
+}
+
+bool BlendLawLabel::keyPressed (const KeyPress& key)
+{
+    if (key != KeyPress::returnKey && key != KeyPress::spaceKey) return false;
+    showMenu();
+    return true;
+}
+
+void BlendLawLabel::showMenu()
+{
+    PopupMenu m;
+    m.addSectionHeader ("How Blend adds dry and wet");
+    auto item = [&] (const String& text, bool value)
+    {
+        m.addItem (text, true, linear == value, [self = Component::SafePointer<BlendLawLabel> (this), value]
+            { if (self && self->linear != value) self->attachment.setValueAsCompleteGesture (value ? 1.0f : 0.0f); });
+    };
+    item ("Linear   (the level stays)", true);
+    item ("Balanced   (up to +6 dB at 50 %, as before 3.5.0)", false);
+    m.showMenuAsync (PopupMenu::Options().withTargetComponent (this));
+}
+
 void CalibrationLabel::mouseDoubleClick (const MouseEvent&) { set (EburklangTXAudioProcessor::kCalNeutral); }
 
 void CalibrationLabel::mouseWheelMove (const MouseEvent&, const MouseWheelDetails& w)
@@ -599,7 +654,7 @@ void InputMeter::setPeak (float db)
 
 void InputMeter::setOnset (float b, float d)
 {
-    if (b == begins && d == driven) return;
+    if (exactlyEqual (b, begins) && exactlyEqual (d, driven)) return;
     begins = b; driven = d;
     repaint();
 }
@@ -799,6 +854,7 @@ EburklangTXAudioProcessorEditor::EburklangTXAudioProcessorEditor (EburklangTXAud
     addAndMakeVisible (meter);
     addAndMakeVisible (inMeter);
     addAndMakeVisible (calLabel);
+    addAndMakeVisible (lawLabel);
     addAndMakeVisible (drawer);   // last: above every control
     // Scalable: the panel is laid out at 1100 x 420 and drawn through a transform (60 % to 200 %);
     // the size is kept with the session, and new windows open at the last size used
@@ -857,7 +913,7 @@ void EburklangTXAudioProcessorEditor::setupButton (ToggleButton& b, Colour anodi
 
 void EburklangTXAudioProcessorEditor::syncLinked (Slider& from, Slider& to)
 {
-    if (syncing || ! linkBtn.getToggleState() || to.getValue() == from.getValue()) return;
+    if (syncing || ! linkBtn.getToggleState() || exactlyEqual (to.getValue(), from.getValue())) return;
     const ScopedValueSetter<bool> guard (syncing, true);
     to.setValue (from.getValue(), sendNotificationSync);
 }
@@ -980,6 +1036,7 @@ void EburklangTXAudioProcessorEditor::resized()
     drawer.place (kW, kH);
     place (outputKnob, secOutput.getRight() - 68, 182, 114);
     place (mixKnob,    secOutput.getRight() - 68, 330, 82);
+    lawLabel.setBounds (secOutput.getRight() - 118, 378, 100, 16);
 
     // every child is laid out in panel units and scaled with it (not the host's resize corner or the tooltips)
     for (auto* c : getChildren())

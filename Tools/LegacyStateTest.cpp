@@ -28,7 +28,8 @@ int main (int argc, char** argv)
                     const double now = parameter->convertFrom0to1 (parameter->getValue()), then = child->getDoubleAttribute ("value");
                     check (std::abs (now - then) < 1.0e-3, file.getFileName() + ": " + parameter->paramID + " " + juce::String (now) + ", saved " + juce::String (then));
                 }
-        check (count == p.getParameters().size() && count == saved->getNumChildElements(), file.getFileName() + ": every parameter is in the state");
+        check (count == p.getParameters().size() - 1 && count == saved->getNumChildElements(), file.getFileName() + ": every parameter but Blend Law is in the state");
+        check (p.apvts.getRawParameterValue (ParamIDs::blendLaw)->load() == 0.0f, file.getFileName() + ": Blend keeps the law it was saved with");
         p.getStateInformation (again);
         const auto xml = juce::AudioProcessor::getXmlFromBinary (again.getData(), (int) again.getSize());
         check (xml != nullptr && xml->getTagName() == saved->getTagName(), file.getFileName() + " is saved with the same root tag");

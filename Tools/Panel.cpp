@@ -44,8 +44,48 @@ static juce::Rectangle<int> tabOf (juce::AudioProcessorEditor& ed)
     return ed.getLocalArea (&d, juce::Rectangle<int> ((d.getWidth() - HarmonicsDrawer::kTabW) / 2, 0, HarmonicsDrawer::kTabW, HarmonicsDrawer::kTabH));
 }
 
+// The loudness table in the drawer shows what the processor measured; its button empties both sides
+static void table()
+{
+    EburklangTXAudioProcessor proc;
+    proc.analysisOpen = true;
+    proc.setPlayConfigDetails (2, 2, 48000.0, 512);
+    proc.prepareToPlay (48000.0, 512);
+    std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditorAndMakeActive());
+    auto& t = drawerOf (*ed).getLoudness();
+    auto& spectrum = drawerOf (*ed).getView();
+    using V = LoudnessView;
+    t.updateNow();
+    bool dashes = true; for (int r = 0; r < 3; ++r) for (int c = 0; c < 3; ++c) dashes &= t.text (r, c) == V::nothing();
+    check (dashes, "loudness table: dashes before there is any sound");
+
+    juce::AudioBuffer<float> b (2, 512); juce::MidiBuffer midi; int k = 0;
+    auto play = [&] (int blocks) { for (; blocks > 0; --blocks) { for (int i = 0; i < 512; ++i, ++k) for (int c = 0; c < 2; ++c) b.setSample (c, i, 0.3f * (float) std::sin (k * 0.06)); proc.processBlock (b, midi); } };
+    auto set = [&] (const char* id, float v) { auto* p = proc.apvts.getParameter (id); p->setValueNotifyingHost (p->convertTo0to1 (v)); };
+    set (ParamIDs::autoGain, 0.0f); set (ParamIDs::output, 1.5f);
+    play (300); t.updateNow();
+    const auto r = proc.loudness();
+    check (t.text (0, V::integrated) == juce::String (r.in.integrated, 2) && t.text (1, V::truePeak) == juce::String (r.out.truePeak, 2)
+           && t.text (1, V::peakToLoudness) == juce::String (r.out.peakToLoudness(), 2), "it shows the measured values (" + t.text (0, 0) + " -> " + t.text (1, 0) + " LUFS, change " + t.text (2, 0) + ")");
+    bool adds = true;
+    for (int c = 0; c < 3; ++c) adds &= std::abs (t.text (2, c).getFloatValue() - (t.text (1, c).getFloatValue() - t.text (0, c).getFloatValue())) < 0.0011f;
+    check (adds && t.text (2, 0).startsWithChar ('+'), "the change is the difference of the two numbers shown, with its sign");
+    const auto area = ed->getLocalArea (&t, t.getLocalBounds());
+    check (t.isVisible() && ! area.intersects (ed->getLocalArea (&spectrum, spectrum.getLocalBounds())) && ed->getLocalBounds().expanded (1).contains (area), "it is beside the spectrum, inside the window");
+    t.getReset().onClick(); t.updateNow();
+    check (t.text (0, 0) == V::nothing() && t.text (1, 1) == V::nothing(), "its button empties input and output at once");
+    play (300); t.updateNow();
+    check (t.text (0, 0) != V::nothing() && t.text (1, 0) != V::nothing(), "and measuring goes on");
+    clickTab (drawerOf (*ed));
+    check (! t.isVisible(), "closed with the drawer");
+    play (100); t.updateNow();
+    check (proc.loudness().in.integrated > -60, "it is measured with the drawer closed too");
+    proc.editorBeingDeleted (ed.get());
+}
+
 static int test()
 {
+    table();
     EburklangTXAudioProcessor proc;
     proc.setPlayConfigDetails (2, 2, 48000.0, 512);
     proc.prepareToPlay (48000.0, 512);
@@ -158,6 +198,7 @@ int main (int argc, char** argv)
             proc.processBlock (b, midi);
         }
         drawerOf (*ed).getView().updateNow();
+        drawerOf (*ed).getLoudness().updateNow();
     }
     juce::MessageManager::getInstance()->runDispatchLoopUntil (500);
     const float scale = argc > 2 ? juce::jlimit (0.5f, 3.0f, juce::String (argv[2]).getFloatValue()) : 2.0f;

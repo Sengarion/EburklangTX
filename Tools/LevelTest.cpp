@@ -344,9 +344,13 @@ static void blendTop()
     {
         std::vector<float> x (28800);
         for (size_t i = 0; i < x.size(); ++i) x[i] = 0.003f * (float) std::sin (juce::MathConstants<double>::twoPi * r.first * (double) i / 48000.0);
-        double l[2] {};
-        for (int k = 0; k < 2; ++k) l[k] = level (run (x, { { ParamIDs::redOn, 0.0f }, { ParamIDs::mix, k ? 50.0f : 0.0f } }, 512, {}), 19200, 4800);
-        check (std::abs (l[1] - l[0] - r.second) < 0.1, juce::String (r.first, 0) + " Hz: " + juce::String (l[1] - l[0], 2) + " dB, documented " + juce::String (r.second, 2));
+        for (float law : { 0.0f, 1.0f })   // balanced as documented, linear 6.02 dB below it
+        {
+            double l[2] {};
+            for (int k = 0; k < 2; ++k) l[k] = level (run (x, { { ParamIDs::redOn, 0.0f }, { ParamIDs::blendLaw, law }, { ParamIDs::mix, k ? 50.0f : 0.0f } }, 512, {}), 19200, 4800);
+            const double documented = r.second - (law > 0.5f ? 6.02 : 0.0);
+            check (std::abs (l[1] - l[0] - documented) < 0.1, juce::String (r.first, 0) + (law > 0.5f ? " Hz, linear: " : " Hz, balanced: ") + juce::String (l[1] - l[0], 2) + " dB, documented " + juce::String (documented, 2));
+        }
     }
 }
 
