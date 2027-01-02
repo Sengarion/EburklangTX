@@ -1,11 +1,12 @@
 Eburklang TX is a mastering saturation plugin (VST3 and CLAP) that adds subtle, dense harmonics rather than obvious distortion.
 
-### New in 3.4.9
+### New in 3.5.0
 
-- **Your settings count from the first sample.** Many hosts prepare the plugin first and load the project's settings afterwards. Up to 3.4.7 the controls then glided from the earlier settings to yours, so the first 0.1 to 0.15 seconds of playback or a bounce could sound different, most of all with Match on. Changes while it plays glide as before.
-- **Switching Match on or off is now an exact fade.** Rounding errors used to add up during the 200 ms fade and ended in a tiny jump (−77 dBFS at most in our tests, at any block size).
+- **Blend keeps the level.** New instances use a plain crossfade (Linear), so turning Blend no longer makes the sound louder by itself. The old way, about 6 dB louder at 50 %, is still there as Balanced, in the small menu under the knob. At the same knob position in between, the two hold a slightly different share of the processed sound.
+- **Your old projects stay as they are.** Projects and settings saved with earlier versions open with Balanced and sound the same as in 3.4.9. Going back also works, with one limit: 3.4.9 doesn't know Linear, so it plays a 3.5.0 project as Balanced.
+- **Loudness and true peak, before and after.** The drawer at the bottom edge now has a table beside the spectrum: integrated loudness (LUFS), true peak (dBTP) and PLR of what goes in and what comes out, and the change. It measures the same stretch of sound on both sides and never touches the sound itself. RESET starts it again.
 
-Everything else sounds exactly the same as in 3.4.7.
+With Blend at 0 or 100 %, everything sounds exactly the same as in 3.4.9.
 
 **The name:** the plugin was called Lustre TX up to 3.4.1, and Orlume TX in 3.4.2. Hosts see all of them as the same plugin, so projects saved with the old names open with Eburklang TX, with their settings.
 
@@ -15,12 +16,12 @@ Everything else sounds exactly the same as in 3.4.7.
 
 | File | For |
 |---|---|
-| `EburklangTX-3.4.9-macOS-Apple-silicon.zip` | Macs with an M1 chip or newer, macOS 11 or later |
-| `EburklangTX-3.4.9-macOS-Intel.zip` | Intel Macs, macOS 11 or later |
-| `EburklangTX-3.4.9-Windows-x64.zip` | Windows 10 and 11, 64-bit |
-| `EburklangTX-3.4.9-Windows-arm64.zip` | Windows 11 on ARM, for hosts that run natively on ARM (other hosts there need the x64 version) |
-| `EburklangTX-3.4.9-Linux-x64.zip` | 64-bit PCs with Ubuntu 22.04 or a distribution at least as new (glibc 2.35) |
-| `EburklangTX-3.4.9-Linux-arm64.zip` | The same for 64-bit ARM |
+| `EburklangTX-3.5.0-macOS-Apple-silicon.zip` | Macs with an M1 chip or newer, macOS 11 or later |
+| `EburklangTX-3.5.0-macOS-Intel.zip` | Intel Macs, macOS 11 or later |
+| `EburklangTX-3.5.0-Windows-x64.zip` | Windows 10 and 11, 64-bit |
+| `EburklangTX-3.5.0-Windows-arm64.zip` | Windows 11 on ARM, for hosts that run natively on ARM (other hosts there need the x64 version) |
+| `EburklangTX-3.5.0-Linux-x64.zip` | 64-bit PCs with Ubuntu 22.04 or a distribution at least as new (glibc 2.35) |
+| `EburklangTX-3.5.0-Linux-arm64.zip` | The same for 64-bit ARM |
 
 ### Install
 
